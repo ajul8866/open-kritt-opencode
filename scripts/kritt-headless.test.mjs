@@ -321,6 +321,39 @@ test('interactive scan creation supports xAI and Grok Build without a cached cat
   assert.equal(client.calls[0].post_processing_thinking_effort, 'xhigh');
 });
 
+test('a depth override for another provider starts from that provider default model', async (t) => {
+  const rootDir = await temporaryProject(t);
+  const client = scanCreationClient();
+  client.modelProviders = async () => ({ providers: ['codex', 'openrouter'] });
+  const { providers } = await client.modelCatalog();
+  client.modelCatalog = async () => ({
+    providers: [
+      ...providers,
+      { provider: 'openrouter', input: 'text', status: 'ready', defaultModel: 'vendor/default', models: [] },
+    ],
+  });
+  const prompter = new ScanPrompter();
+  const originalSelect = prompter.select.bind(prompter);
+  const originalAsk = prompter.ask.bind(prompter);
+  prompter.confirm = async (question) =>
+    ['Customize the model for individual workflow depths?', 'Override depth 0?', 'Create this scan?'].includes(
+      question
+    );
+  prompter.select = async (question, items, options) => {
+    if (question === 'Depth 0 Model provider') return 'openrouter';
+    if (question === 'Depth 0 Harness') return items[options.defaultIndex];
+    return originalSelect(question, items, options);
+  };
+  prompter.ask = async (question, options = {}) =>
+    question === 'Depth 0 Exact model ID' ? options.defaultValue : originalAsk(question, options);
+
+  await createScanInteractively({ client, prompter, io: testIo(), rootDir });
+
+  assert.equal(client.calls[0].model, 'gpt-test');
+  assert.equal(client.calls[0].model_overrides[0].model_provider, 'openrouter');
+  assert.equal(client.calls[0].model_overrides[0].model, 'vendor/default');
+});
+
 test('interactive scan creation handles the backend launch-policy choice', async (t) => {
   const rootDir = await temporaryProject(t);
   const client = scanCreationClient();

@@ -24,6 +24,7 @@ import {
   saveDockerClaudeLogin,
   saveManagedProviderCredential,
   setEnvValue,
+  syncClaudeLoginStatus,
   syncCodexLoginStatus,
 } from './kritt-lib.mjs';
 
@@ -809,6 +810,7 @@ async function manageClaudeLogin(terminal, context) {
         })
       ) {
         await removeClaudeAuth(status.claudeHome);
+        await syncClaudeLoginStatus(context);
         await terminal.notice({
           title: 'Claude login',
           subtitle: 'Removed',
@@ -831,6 +833,7 @@ async function manageClaudeLogin(terminal, context) {
     } finally {
       await terminal.resume();
     }
+    if (saved) await syncClaudeLoginStatus(context);
     await terminal.notice({
       title: 'Claude login',
       subtitle: saved ? 'Saved' : 'Not saved',

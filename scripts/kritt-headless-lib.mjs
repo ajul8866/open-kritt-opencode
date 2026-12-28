@@ -464,6 +464,8 @@ async function chooseModelSelection(prompter, providers, catalogs, { prefix = ''
     defaultIndex: Math.max(0, providers.indexOf(fallback?.model_provider)),
   });
   const harnesses = PROVIDER_HARNESSES[provider];
+  // A fallback model ID means nothing to another provider.
+  const fallbackModel = fallback?.model_provider === provider ? fallback.model : null;
   const harness = await prompter.select(`${prefix}Harness`, harnesses, {
     label: (value) => value,
     defaultIndex: Math.max(0, harnesses.indexOf(fallback?.harness)),
@@ -473,7 +475,7 @@ async function chooseModelSelection(prompter, providers, catalogs, { prefix = ''
   let model;
   if (catalog.input === 'text' || provider === 'openrouter' || provider === 'xai') {
     model = await prompter.ask(`${prefix}Exact model ID`, {
-      defaultValue: fallback?.model || catalog.defaultModel || models[0]?.id || '',
+      defaultValue: fallbackModel || catalog.defaultModel || models[0]?.id || '',
       required: true,
     });
   } else {
@@ -485,7 +487,7 @@ async function chooseModelSelection(prompter, providers, catalogs, { prefix = ''
         candidate.label && candidate.label !== candidate.id ? `${candidate.label} (${candidate.id})` : candidate.id,
       defaultIndex: Math.max(
         0,
-        models.findIndex((candidate) => candidate.id === (fallback?.model || catalog.defaultModel))
+        models.findIndex((candidate) => candidate.id === (fallbackModel || catalog.defaultModel))
       ),
     });
     model = selected.id;

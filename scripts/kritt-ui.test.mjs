@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { parseEnv } from './kritt-lib.mjs';
+import { getSetupStatus, parseEnv } from './kritt-lib.mjs';
 import {
   FullscreenTerminal,
   TerminalCancelledError,
@@ -440,4 +440,31 @@ test('interactive Claude login reports a stopped Docker without suspending the t
       ['compose', 'config'],
     ]
   );
+});
+
+test('interactive Claude login and removal update the homes the engine uses', async (t) => {
+  const project = await createProject(t);
+  await writeFile(project.envFile, TEMPLATE, 'utf8');
+  const { claudeHome, runtimeConfigPath } = await getSetupStatus(project);
+  await mkdir(join(runtimeConfigPath, '..'), { recursive: true });
+  await writeFile(runtimeConfigPath, 'ENGINE_CLAUDE_HOME=/claude-accounts/other/.claude\n', 'utf8');
+  const homes = async () =>
+    parseEnv(await readFile(runtimeConfigPath, 'utf8'))
+      .ENGINE_CLAUDE_HOME.split(',')
+      .sort();
+  const choose = (action) =>
+    runInteractiveCli({
+      ...project,
+      terminal: new ScriptedTerminal({ choices: ['setup', 'claude-login', action, 'back', 'back', 'back'] }),
+      runner: dockerRunner(async () => {
+        await writeFile(join(claudeHome, '.credentials.json'), '{"claudeAiOauth":{"accessToken":"token"}}', 'utf8');
+        return { code: 0, stdout: '', stderr: '' };
+      }),
+    });
+
+  await choose('login');
+  assert.deepEqual(await homes(), ['/claude-accounts/other/.claude', '/root/.claude']);
+
+  await choose('remove');
+  assert.deepEqual(await homes(), ['/claude-accounts/other/.claude']);
 });
