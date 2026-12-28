@@ -8,6 +8,7 @@ const PROVIDER_LABELS = {
   openrouter: 'OpenRouter',
   xai: 'xAI',
   deepseek: 'DeepSeek',
+  magpie: 'Magpie',
 };
 
 function text(value) {

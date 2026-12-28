@@ -1,4 +1,4 @@
-export const MODEL_PROVIDER_IDS = ['codex', 'claude', 'openrouter', 'xai', 'deepseek'];
+export const MODEL_PROVIDER_IDS = ['codex', 'claude', 'openrouter', 'xai', 'deepseek', 'magpie'];
 export const MODEL_CATALOG_STATUSES = ['ready', 'loading', 'unavailable'];
 const SAFE_MODEL_NOTE_URLS = new Set(['https://chatgpt.com/cyber']);
 
@@ -10,6 +10,7 @@ const PROVIDER_HARNESSES = {
   openrouter: ['claude-code', 'codex', 'opencode'],
   xai: ['grok-build', 'opencode'],
   deepseek: ['codex', 'opencode'],
+  magpie: ['claude-code', 'codex', 'opencode'],
 };
 
 export const HARNESS_LABELS = {
@@ -33,6 +34,7 @@ const PROVIDER_THINKING_EFFORTS = {
   openrouter: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
   xai: ['low', 'medium', 'high', 'xhigh'],
   deepseek: ['low', 'high', 'max'],
+  magpie: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 
 const HARNESS_THINKING_EFFORTS = {

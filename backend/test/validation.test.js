@@ -696,6 +696,10 @@ test('validateScan enforces model provider and harness compatibility after norma
   assert.equal(validateScan({ ...base, model_provider: 'xai', harness: 'grok' }).harness, 'grok-build');
   assert.equal(validateScan({ ...base, model_provider: 'xai', harness: 'grok-build' }).modelProvider, 'xai');
   assert.equal(validateScan({ ...base, model_provider: 'deepseek', harness: 'codex' }).modelProvider, 'deepseek');
+  for (const harness of ['claude-code', 'codex', 'opencode']) {
+    const scan = validateScan({ ...base, model: 'group/example', model_provider: 'magpie', harness });
+    assert.deepEqual([scan.modelProvider, scan.model, scan.harness], ['magpie', 'group/example', harness]);
+  }
   assert.equal(
     validateScan({ ...base, model_provider: 'xai', harness: 'grok-build', thinking_effort: 'xhigh' }).thinkingEffort,
     'xhigh'
@@ -736,6 +740,7 @@ test('validateScan enforces model provider and harness compatibility after norma
     ['xai', 'claude-code'],
     ['deepseek', 'claude-code'],
     ['deepseek', 'grok-build'],
+    ['magpie', 'grok-build'],
   ]) {
     assert.throws(
       () => validateScan({ ...base, model_provider, harness }),

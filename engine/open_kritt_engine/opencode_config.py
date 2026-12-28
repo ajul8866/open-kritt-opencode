@@ -8,6 +8,8 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from .magpie import magpie_base_url
+
 OPENCODE_RUNTIME_ENV = {
     # A scanned repository is untrusted. Never load its OpenCode config, agents,
     # plugins, MCP servers, instructions, or Claude Code compatibility files.
@@ -28,6 +30,7 @@ OPENCODE_PROVIDERS = {
     "openrouter": ("openrouter", ("OPENROUTER_API_KEY",)),
     "xai": ("xai", ("XAI_API_KEY",)),
     "deepseek": ("deepseek", ("DEEPSEEK_API_KEY",)),
+    "magpie": ("magpie", ("MAGPIE_API_KEY",)),
 }
 # OpenCode waits for a provider's Retry-After, up to 15 minutes, ten times. The
 # engine has its own account rotation and backoff, so a long wait is handed back.
@@ -90,6 +93,7 @@ def build_opencode_config(
     allow_tools: bool,
     skills: list[str] | None = None,
     mcp_servers: Mapping[str, Any] | None = None,
+    model_limit: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """Build the only OpenCode configuration a job loads.
 
@@ -105,6 +109,19 @@ def build_opencode_config(
     provider: dict[str, Any] = {"env": list(key_names), "models": {model: model_entry}}
     if provider_id == "anthropic" and (base_url := _anthropic_base_url(env)):
         provider["settings"] = {"baseURL": base_url}
+    if provider_id == "magpie":
+        # Not in the bundled catalog, so the protocol, address, and limits are given here.
+        provider.update(
+            {
+                "name": "magpie",
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                # Lets a routing group keep one session on one account.
+                "compatibility": {"supportsPromptCacheKey": True},
+                "settings": {"baseURL": f"{magpie_base_url(env)}/v1"},
+            }
+        )
+    if model_limit:
+        model_entry["limit"] = dict(model_limit)
 
     skills = skills if allow_tools and skills else []
     mcp_servers = dict(mcp_servers) if allow_tools and mcp_servers else {}

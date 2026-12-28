@@ -322,6 +322,8 @@ def test_generation_environment_contains_only_selected_provider_credentials():
         "OPENAI_API_KEY": "openai-secret",
         "ANTHROPIC_API_KEY": "anthropic-secret",
         "DEEPSEEK_API_KEY": "deepseek-secret",
+        "MAGPIE_API_KEY": "magpie-secret",
+        "MAGPIE_BASE_URL": "http://gateway:3425",
         "OPENROUTER_API_KEY": "openrouter-secret",
         "XAI_API_KEY": "xai-secret",
         "GITHUB_TOKEN": "github-secret",
@@ -331,6 +333,7 @@ def test_generation_environment_contains_only_selected_provider_credentials():
     codex_env = generation_environment("codex", source)
     openrouter_env = generation_environment("openrouter", source)
     deepseek_env = generation_environment("deepseek", source)
+    magpie_env = generation_environment("magpie", source)
     xai_env = generation_environment("xai", source)
 
     assert codex_env["CODEX_API_KEY"] == "openai-secret"
@@ -339,9 +342,13 @@ def test_generation_environment_contains_only_selected_provider_credentials():
     assert "OPENROUTER_API_KEY" not in codex_env
     assert openrouter_env["OPENROUTER_API_KEY"] == "openrouter-secret"
     assert deepseek_env["DEEPSEEK_API_KEY"] == "deepseek-secret"
+    assert "MAGPIE_API_KEY" not in deepseek_env
+    assert magpie_env["MAGPIE_API_KEY"] == "magpie-secret"
+    assert magpie_env["MAGPIE_BASE_URL"] == "http://gateway:3425"
+    assert "DEEPSEEK_API_KEY" not in magpie_env
     assert xai_env["XAI_API_KEY"] == "xai-secret"
     assert "OPENROUTER_API_KEY" not in xai_env
-    for env in (codex_env, openrouter_env, deepseek_env, xai_env):
+    for env in (codex_env, openrouter_env, deepseek_env, magpie_env, xai_env):
         assert "GITHUB_TOKEN" not in env
         assert "DATABASE_URL" not in env
 

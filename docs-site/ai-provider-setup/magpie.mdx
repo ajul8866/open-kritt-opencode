@@ -1,0 +1,94 @@
+---
+title: 'Magpie'
+description: 'Run scans and drafts on the models of your own magpie gateway.'
+---
+
+[magpie](https://usemagpie.ai) is a gateway you run yourself. It serves your
+subscriptions, API keys, local models, and routing groups at one address. The **Magpie**
+provider in open·kritt uses all of them through one gateway key, `MAGPIE_API_KEY`.
+
+It runs through the **Claude Code** harness by default, or through **Codex** or
+**OpenCode**. It is available for scans, post-processing, and workflow and post-script
+drafts.
+
+## Create a key for open·kritt
+
+Scan jobs read untrusted code and hold this key, so do not reuse a key with full access.
+Create a separate one on the computer that runs magpie:
+
+```bash
+magpie gateway-key add open-kritt
+magpie gateway-key list
+```
+
+Then use the new key's ID from the list to limit it:
+
+```bash
+# No MCP servers: scan jobs do not need them.
+magpie gateway-key mcp <id> none
+# Only the models and routing groups that scans should use.
+magpie gateway-key models <id> group/my-scans deepseek/*
+# A daily token limit. A stopped key fails the scan instead of spending more.
+magpie gateway-key limit <id> add day --tokens 50000000
+```
+
+## Connect it
+
+<Steps>
+  <Step title="Let containers reach magpie">
+    open·kritt runs in Docker, so requests reach magpie from another network address.
+    Share magpie on the local network in its settings; it then requires a gateway key from
+    every address except its own computer. Keep port `3425` closed to the internet.
+  </Step>
+  <Step title="Set the address if needed">
+    The default, `http://host.docker.internal:3425`, is the computer that runs Docker. If
+    magpie runs elsewhere, set its address in `.env` and recreate the stack:
+
+    ```bash
+    MAGPIE_BASE_URL=http://192.0.2.10:3425
+    ```
+
+    `127.0.0.1` does not work here: inside a container it means the container itself.
+  </Step>
+  <Step title="Save the key">
+    Open **Accounts**, find **Magpie**, and add the key. If Magpie is hidden, select it
+    under **Show or hide providers**. You can also use `./kritt setup`.
+  </Step>
+  <Step title="Choose a model">
+    Create a scan, choose **Magpie**, and pick a model or routing group. The list contains
+    the text models that the key may use, and only a listed model is accepted.
+  </Step>
+</Steps>
+
+## How the harnesses use it
+
+| Harness | Endpoint |
+| --- | --- |
+| `claude-code` | `/v1/messages` |
+| `codex` | `/v1/responses` |
+| `opencode` | `/v1/chat/completions` |
+
+magpie translates between these protocols, so any listed model can be tried with any of the
+three. The model still has to handle tools and structured output well enough for a scan.
+
+Every job first asks the gateway for the selected model, so a rejected key, an unreachable
+address, or a missing model fails at once. Codex and OpenCode also receive the model's
+context window from that answer. Claude Code does not know the limits of other vendors' models and assumes
+a context window of 200,000 tokens, so prefer models with at least that much.
+
+Codex's built-in web search is off for this provider. Repository tools and direct internet
+access inside the scan container remain available.
+
+## Troubleshoot
+
+- **No models appear.** Run `docker compose logs engine` and look for `magpie model
+  catalog`. The message tells a rejected key from an unreachable address.
+- **The gateway key is rejected.** The key was removed, rotated, or mistyped. Replace it in
+  **Accounts**.
+- **magpie could not be reached.** Check that magpie is running and shared on the network,
+  that the host firewall allows Docker's networks to use port `3425`, and that
+  `MAGPIE_BASE_URL` is right.
+- **The selected model is not offered.** It was turned off in magpie, or the key's model
+  list no longer includes it. Choose another model; open·kritt never substitutes one.
+
+Next: learn how to choose a [model and harness](/scans/model-and-harness).

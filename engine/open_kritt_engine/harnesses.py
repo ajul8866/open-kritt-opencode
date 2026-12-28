@@ -17,6 +17,17 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from .claude_auth import CLAUDE_OAUTH_EXPIRY_ENV, claude_oauth_timeout_seconds
+from .magpie import (
+    DOCKER_HOST_ALIAS,
+    MagpieError,
+    MagpieModel,
+    codex_model_catalog,
+    find_magpie_model,
+    magpie_api_key,
+    magpie_base_url,
+    opencode_model_limit,
+    uses_docker_host_alias,
+)
 from .mcp_servers import (
     CLAUDE_MCP_CONFIG_FILENAME,
     MCP_STARTUP_TIMEOUT_SECONDS,
@@ -223,7 +234,9 @@ CLAUDE_MODEL_ALIASES = {
     "opus-4.8": "claude-opus-4-8",
 }
 DEFAULT_MODEL_PROVIDER = "openrouter"
-MODEL_PROVIDERS = {"codex", "claude", "openrouter", "xai", "deepseek"}
+MODEL_PROVIDERS = {"codex", "claude", "openrouter", "xai", "deepseek", "magpie"}
+# Providers that serve Claude Code through their own Anthropic-compatible address.
+CLAUDE_GATEWAY_PROVIDERS = frozenset({"openrouter", "magpie"})
 GROK_BUILD_THINKING_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
 DEFAULT_GROK_BUILD_MODEL = "grok-4.6"
 # Engine-internal: where draft generation placed a converted ChatGPT login.
@@ -633,6 +646,9 @@ def _classify_harness_output(output: str, *, provider: str | None = None) -> str
             "key limit exceeded",
             "requires more credits",
             "insufficient credits",
+            "insufficient balance",
+            "402 payment required",
+            "api error: 402",
             "quota exceeded",
             "quota has been exceeded",
             "quota temporarily exceeded",
@@ -1070,6 +1086,7 @@ def _scan_docker_command(
         "OPENROUTER_API_KEY",
         "XAI_API_KEY",
         "DEEPSEEK_API_KEY",
+        "MAGPIE_API_KEY",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_AUTH_TOKEN",
         "ANTHROPIC_API_KEY",
@@ -1147,6 +1164,9 @@ def _scan_docker_command(
             "/tmp:rw,nosuid,nodev,size=1g",
         ]
     )
+    if env.get("MAGPIE_API_KEY") and uses_docker_host_alias(env):
+        # Linux Docker defines this name only for containers that ask for it.
+        docker_cmd.extend(["--add-host", f"{DOCKER_HOST_ALIAS}:host-gateway"])
     for key, value in container_env.items():
         docker_cmd.extend(["--env", f"{key}={value}"])
     for key in inherited_env:
@@ -1205,12 +1225,43 @@ def _append_deepseek_codex_config(command: list[str]) -> None:
     command.extend(["-c", 'web_search="disabled"'])
 
 
+def _magpie_harness_error(exc: MagpieError, harness: str) -> HarnessError:
+    return HarnessError(str(exc), code=exc.code, public_message=str(exc), harness=harness)
+
+
+def _magpie_model(env: dict[str, str], model: str, harness: str) -> MagpieModel:
+    try:
+        return find_magpie_model(env, model)
+    except MagpieError as exc:
+        raise _magpie_harness_error(exc, harness) from exc
+
+
+def _prepare_magpie_codex(directory: str, repo_dir: str, model: str, env: dict[str, str], *, in_runner: bool):
+    """Write the selected model's catalog and return Codex's options for magpie."""
+
+    catalog = Path(directory) / "magpie-models.json"
+    catalog.write_text(json.dumps(codex_model_catalog(_magpie_model(env, model, "codex"))), encoding="utf-8")
+    catalog_path = str(catalog)
+    if in_runner:
+        # The runner mounts the job home elsewhere, and only whole arguments are translated.
+        catalog_path = _container_path(catalog_path, repo_dir=repo_dir, home=env["HOME"])
+    options = {
+        "model_providers.magpie.name": "magpie",
+        "model_providers.magpie.base_url": f"{magpie_base_url(env)}/v1",
+        "model_providers.magpie.env_key": "MAGPIE_API_KEY",
+        "model_providers.magpie.wire_api": "responses",
+        "model_catalog_json": catalog_path,
+        "web_search": "disabled",
+    }
+    return [part for key, value in options.items() for part in ("-c", f"{key}={json.dumps(value)}")]
+
+
 def claude_model_provider(
     model: str, env: dict[str, str] | None = None, model_provider: str | None = None
 ) -> str | None:
     requested_provider = normalize_model_provider(model_provider)
-    if requested_provider == "openrouter":
-        return "openrouter"
+    if requested_provider in CLAUDE_GATEWAY_PROVIDERS:
+        return requested_provider
     if requested_provider:
         return None
     actual_env = env or os.environ
@@ -1225,14 +1276,17 @@ def claude_model_provider(
 
 
 def _claude_model_name(model: str, env: dict[str, str], model_provider: str | None = None) -> str:
-    if claude_model_provider(model, env, model_provider) == "openrouter":
+    provider = claude_model_provider(model, env, model_provider)
+    if provider == "openrouter":
         return OPENROUTER_MODEL_ALIASES.get(model, model)
+    if provider == "magpie":
+        return model
     return CLAUDE_MODEL_ALIASES.get(model, model)
 
 
 def _apply_claude_host_auth_home(env: dict[str, str], provider: str | None) -> dict[str, str]:
     auth_home = env.get("ENGINE_CLAUDE_AUTH_HOME") or os.getenv("ENGINE_CLAUDE_AUTH_HOME")
-    if provider == "openrouter" or not auth_home or _env_enabled("ENGINE_CLAUDE_DOCKER_RUNNER"):
+    if provider in CLAUDE_GATEWAY_PROVIDERS or not auth_home or _env_enabled("ENGINE_CLAUDE_DOCKER_RUNNER"):
         return env
     actual_env = dict(env)
     auth_home = str(Path(auth_home).expanduser())
@@ -1251,7 +1305,17 @@ def _apply_claude_host_auth_home(env: dict[str, str], provider: str | None) -> d
 
 def _claude_env(env: dict[str, str], model: str, model_provider: str | None = None) -> dict[str, str]:
     actual_env = dict(env)
-    if claude_model_provider(model, actual_env, model_provider) == "openrouter":
+    provider = claude_model_provider(model, actual_env, model_provider)
+    if provider == "magpie":
+        try:
+            actual_env["ANTHROPIC_BASE_URL"] = magpie_base_url(actual_env)
+            actual_env["ANTHROPIC_AUTH_TOKEN"] = magpie_api_key(actual_env)
+        except MagpieError as exc:
+            raise _magpie_harness_error(exc, "claude-code") from exc
+        actual_env["ANTHROPIC_API_KEY"] = ""
+        for key in CLAUDE_OPENROUTER_MODEL_ENV_KEYS:
+            actual_env[key] = model
+    if provider == "openrouter":
         if not actual_env.get("OPENROUTER_API_KEY"):
             raise HarnessError("OPENROUTER_API_KEY is required when model provider is openrouter")
         routed_model = OPENROUTER_MODEL_ALIASES.get(model, model)
@@ -1751,6 +1815,7 @@ def codex_exec_command(
     codex_model_provider: str | None = None,
     max_subagents: int | None = None,
     fast_mode: bool = False,
+    provider_options: list[str] | None = None,
 ) -> list[str]:
     """Build a Codex exec command while preserving scan-mode compatibility."""
 
@@ -1763,7 +1828,7 @@ def codex_exec_command(
         model = OPENROUTER_MODEL_ALIASES.get(model, model)
     command = ["codex"]
     selected_provider = normalize_model_provider(model_provider)
-    if allow_tools and selected_provider != "deepseek":
+    if allow_tools and selected_provider not in {"deepseek", "magpie"}:
         command.append("--search")
     command.extend(["exec", "--json", "-C", repo_dir, "-m", model])
     if allow_tools:
@@ -1796,6 +1861,7 @@ def codex_exec_command(
         command.extend(["-c", 'model_providers.openrouter.wire_api="responses"'])
     if cli_model_provider == "deepseek":
         _append_deepseek_codex_config(command)
+    command.extend(provider_options or [])
     if cli_model_provider:
         command.extend(["-c", f"model_provider={json.dumps(cli_model_provider)}"])
     if thinking_effort and thinking_effort != "default":
@@ -1863,6 +1929,11 @@ class CodexHarness:
             output_path = os.path.join(tmp, "output.json")
             with open(schema_path, "w", encoding="utf-8") as f:
                 json.dump(schema, f)
+            provider_options = (
+                _prepare_magpie_codex(tmp, repo_dir, model, actual_env, in_runner=allow_tools)
+                if normalize_model_provider(self.model_provider) == "magpie"
+                else []
+            )
             _grant_job_temp_access(tmp, actual_env)
             cmd = codex_exec_command(
                 repo_dir=repo_dir,
@@ -1875,6 +1946,7 @@ class CodexHarness:
                 allow_tools=allow_tools,
                 max_subagents=self.max_subagents if allow_tools else None,
                 fast_mode=self.fast_mode,
+                provider_options=provider_options,
             )
             if allow_tools:
                 cmd = _scan_docker_command(
@@ -1925,6 +1997,7 @@ class CodexHarness:
                             thinking_effort=thinking_effort,
                             env=actual_env,
                             runner_image=runner_image,
+                            provider_options=provider_options,
                         )
                         parsed_payload = resume_result.payload
                         usage = resume_result.usage or usage
@@ -1977,6 +2050,7 @@ class CodexHarness:
         thinking_effort: str | None,
         env: dict[str, str],
         runner_image: str | None = None,
+        provider_options: list[str] | None = None,
     ) -> HarnessResult:
         if normalize_model_provider(self.model_provider) == "openrouter":
             model = OPENROUTER_MODEL_ALIASES.get(model, model)
@@ -2002,6 +2076,7 @@ class CodexHarness:
         )
         if cli_model_provider == "deepseek":
             _append_deepseek_codex_config(cmd)
+        cmd.extend(provider_options or [])
         if cli_model_provider:
             cmd.extend(["-c", f"model_provider={json.dumps(cli_model_provider)}"])
         if thinking_effort and thinking_effort != "default":
@@ -2092,6 +2167,9 @@ class ClaudeHarness:
         actual_env = _claude_env(base_env, model, self.model_provider)
         actual_env = _apply_claude_host_auth_home(actual_env, provider)
         model = _claude_model_name(model, actual_env, self.model_provider)
+        if provider == "magpie":
+            # Claude Code retries an unreachable gateway or rejected key until the job times out.
+            _magpie_model(actual_env, model, "claude-code")
         cmd = [
             "claude",
             "-p",
@@ -2101,11 +2179,11 @@ class ClaudeHarness:
             "--input-format",
             "text",
             "--output-format",
-            "stream-json" if provider == "openrouter" else "json",
+            "stream-json" if provider in CLAUDE_GATEWAY_PROVIDERS else "json",
             "--append-system-prompt",
             CLAUDE_WORKSPACE_SYSTEM_PROMPT if allow_tools else CLAUDE_GENERATION_SYSTEM_PROMPT,
         ]
-        if provider == "openrouter":
+        if provider in CLAUDE_GATEWAY_PROVIDERS:
             cmd.extend(
                 [
                     "--settings",
@@ -2132,7 +2210,7 @@ class ClaudeHarness:
             # untrusted generation requests. The response is schema-only text.
             cmd.extend(["--tools", "", "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", ""])
         cmd.extend(["--json-schema", json.dumps(_claude_json_schema(schema))])
-        if provider == "openrouter":
+        if provider in CLAUDE_GATEWAY_PROVIDERS:
             cmd.extend(["--include-partial-messages", "--verbose"])
         if thinking_effort and thinking_effort != "default":
             cmd.extend(["--effort", thinking_effort])
@@ -2149,14 +2227,14 @@ class ClaudeHarness:
             else cmd
         )
         timeout_seconds = self.timeout_seconds
-        if provider != "openrouter":
+        if provider not in CLAUDE_GATEWAY_PROVIDERS:
             timeout_seconds = claude_oauth_timeout_seconds(
                 actual_env.get(CLAUDE_OAUTH_EXPIRY_ENV),
                 timeout_seconds,
             )
         proc = _run_process(run_cmd, prompt, repo_dir, timeout_seconds, env=actual_env)
         process_output = _process_output(proc)
-        if provider == "openrouter":
+        if provider in CLAUDE_GATEWAY_PROVIDERS:
             try:
                 payload, usage = _extract_json_from_claude_stream(proc.stdout, provider=provider, schema=schema)
             except HarnessError as exc:
@@ -2555,10 +2633,13 @@ class OpenCodeHarness:
         actual_env = dict(env if env is not None else _base_env())
         # Scanner-enforced: neither the repository nor ambient variables may relax these.
         actual_env.update(OPENCODE_RUNTIME_ENV)
+        model_limit = None
         if self.model_provider == "openrouter":
             model = OPENROUTER_MODEL_ALIASES.get(model, model)
         elif self.model_provider == "claude":
             model = CLAUDE_MODEL_ALIASES.get(model, model)
+        elif self.model_provider == "magpie":
+            model_limit = opencode_model_limit(_magpie_model(actual_env, model, "opencode"))
         effort = (thinking_effort or "").strip().lower()
         cmd = [
             "opencode",
@@ -2575,10 +2656,10 @@ class OpenCodeHarness:
             opencode_model_argument(self.model_provider, model, effort),
         ]
         if allow_tools:
-            return self._run_scan(cmd, prompt, schema, repo_dir, model, effort, actual_env, runner_image)
-        return self._run_tool_free(cmd, prompt, schema, repo_dir, model, effort, actual_env)
+            return self._run_scan(cmd, prompt, schema, repo_dir, model, effort, actual_env, runner_image, model_limit)
+        return self._run_tool_free(cmd, prompt, schema, repo_dir, model, effort, actual_env, model_limit)
 
-    def _run_scan(self, cmd, prompt, schema, repo_dir, model, effort, env, runner_image) -> HarnessResult:
+    def _run_scan(self, cmd, prompt, schema, repo_dir, model, effort, env, runner_image, model_limit) -> HarnessResult:
         # Built first because it rejects a home outside the engine data directory,
         # so the configuration below can only be written into a job home.
         run_cmd = _scan_docker_command(
@@ -2611,11 +2692,12 @@ class OpenCodeHarness:
                 allow_tools=True,
                 skills=installed_opencode_skills(home),
                 mcp_servers=mcp_servers,
+                model_limit=model_limit,
             ),
         )
         return self._execute(run_cmd, prompt, schema, repo_dir, model, effort, env)
 
-    def _run_tool_free(self, cmd, prompt, schema, repo_dir, model, effort, env) -> HarnessResult:
+    def _run_tool_free(self, cmd, prompt, schema, repo_dir, model, effort, env, model_limit) -> HarnessResult:
         with tempfile.TemporaryDirectory(prefix="open-kritt-opencode-") as home:
             data_home = Path(home) / ".local" / "share"
             login = Path(env.pop(OPENCODE_LOGIN_DATA_HOME_ENV, "") or os.devnull) / "opencode" / "auth.json"
@@ -2640,6 +2722,7 @@ class OpenCodeHarness:
                     thinking_effort=effort,
                     env=env,
                     allow_tools=False,
+                    model_limit=model_limit,
                 ),
             )
             return self._execute(cmd, prompt, schema, repo_dir, model, effort, env)

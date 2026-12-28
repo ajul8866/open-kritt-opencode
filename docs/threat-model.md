@@ -46,8 +46,9 @@ completed drafts again before the UI may review them.
    host Docker socket so it can create these runners, and must be treated as a privileged
    component.
 3. **open·kritt ↔ model/provider.** Repository content is sent to the configured
-   OpenAI/Codex, Anthropic, DeepSeek, OpenRouter, or xAI endpoint. That's a data-egress
-   boundary. Each enabled MCP server is another one.
+   OpenAI/Codex, Anthropic, DeepSeek, OpenRouter, or xAI endpoint, or to your own magpie
+   gateway, which forwards it to the provider behind the chosen model or routing group.
+   That's a data-egress boundary. Each enabled MCP server is another one.
 4. **Host ↔ secrets.** Provider API keys and `GITHUB_TOKEN` live in `.env`. The backend
    can update that file from Accounts, and the engine passes only the selected provider
    credential into each harness job. MCP header and environment values live in the
@@ -56,7 +57,7 @@ completed drafts again before the UI may review them.
 ## Assets to protect
 
 - **Provider credentials** (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`,
-  `XAI_API_KEY`, `DEEPSEEK_API_KEY`, `CODEX_API_KEY`) and the Codex/Claude/Grok login homes.
+  `XAI_API_KEY`, `DEEPSEEK_API_KEY`, `MAGPIE_API_KEY`, `CODEX_API_KEY`) and the Codex/Claude/Grok login homes.
 - **MCP server secrets** (header and environment values).
 - **`GITHUB_TOKEN`** used to check out private repos.
 - **Source code** of scanned repositories (often sensitive/proprietary).
@@ -97,6 +98,10 @@ A compromised/injected agent could try to read credentials or send data out.
   read its secrets. Enable only servers you trust, with read-only tokens. stdio servers run
   inside the job container and do not receive the provider key in their environment.
 - OpenCode jobs that use a ChatGPT login receive an access token without the refresh token.
+- A magpie gateway key reaches every model its owner allows it, and may reach MCP servers
+  too. Every job that uses magpie can read it. Give open·kritt its own key, limited to the
+  models and budget scans need, with MCP access off. These jobs can also resolve the Docker
+  host as `host.docker.internal`; the host was already reachable by address.
 - Prefer **narrowly scoped, short-lived** `GITHUB_TOKEN`s (read-only, only the repos you
   scan). Rotate provider keys periodically.
 - Scan runners have **direct outbound internet access by default** so agents can research,
@@ -110,7 +115,8 @@ A compromised/injected agent could try to read credentials or send data out.
 Scanning sends code to an external endpoint by default.
 
 - Know **where your data goes** before scanning sensitive code. The supported setup paths
-  use Codex/OpenAI, Anthropic, DeepSeek, OpenRouter, or xAI credentials.
+  use Codex/OpenAI, Anthropic, DeepSeek, OpenRouter, or xAI credentials, or a magpie
+  gateway key.
 - Review provider data-retention terms for the endpoints you use.
 
 ### 4. Unauthenticated API exposure

@@ -23,6 +23,7 @@ const PROVIDER_HARNESSES = Object.freeze({
   openrouter: ['claude-code', 'codex', 'opencode'],
   xai: ['grok-build', 'opencode'],
   deepseek: ['codex', 'opencode'],
+  magpie: ['claude-code', 'codex', 'opencode'],
 });
 const PROVIDER_EFFORTS = Object.freeze({
   codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
@@ -30,6 +31,7 @@ const PROVIDER_EFFORTS = Object.freeze({
   openrouter: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
   xai: ['low', 'medium', 'high', 'xhigh'],
   deepseek: ['low', 'high', 'max'],
+  magpie: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
 });
 const HARNESS_EFFORTS = Object.freeze({
   codex: ['default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],

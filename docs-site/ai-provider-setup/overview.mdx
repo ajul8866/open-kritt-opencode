@@ -13,6 +13,7 @@ between them per run, but a single working provider is enough to start.
 | **DeepSeek** | `DEEPSEEK_API_KEY` | Searchable authenticated catalog |
 | **OpenRouter** | `OPENROUTER_API_KEY` | Searchable authenticated catalog, with an exact-ID fallback |
 | **xAI** | Grok device login or `XAI_API_KEY` | Searchable authenticated catalog (with key), with an exact-ID fallback |
+| **Magpie** | `MAGPIE_API_KEY` for your own gateway | Searchable catalog of that gateway |
 
 <CardGroup cols={2}>
   <Card title="Codex" icon="terminal" href="/ai-provider-setup/codex">
@@ -30,13 +31,16 @@ between them per run, but a single working provider is enough to start.
   <Card title="xAI" icon="bolt" href="/ai-provider-setup/xai">
     Use Grok device login or an xAI API key with the Grok Build harness.
   </Card>
+  <Card title="Magpie" icon="feather" href="/ai-provider-setup/magpie">
+    Use every model and routing group of your own magpie gateway with one key.
+  </Card>
 </CardGroup>
 
 ## Provider visibility and API checks
 
 New browser profiles show all providers. Scan and draft-generation selectors list
-**Codex**, **Claude Code**, **DeepSeek**, **OpenRouter**, and **xAI**; providers without
-an account are visible but disabled.
+**Codex**, **Claude Code**, **DeepSeek**, **OpenRouter**, **xAI**, and **Magpie**;
+providers without an account are visible but disabled.
 Use **Show or hide providers** in Accounts or beside a provider selector to customize
 the list. Existing browser preferences are preserved, so re-enable any providers
 you previously hid there. Hiding does not remove accounts or change saved selections;
@@ -57,10 +61,11 @@ default for scans and draft generation. Accounts also offers a short text API ch
   </Step>
   <Step title="Choose one access method">
     Select **Codex login**, **OpenAI API key**, **Codex API key**, **Anthropic API key**,
-    **DeepSeek API key**, **OpenRouter API key**, or **xAI API key**. Follow the provider
-    guide above to obtain the correct credential. The CLI configures keys and Codex login;
-    Claude and xAI device login, plus DeepSeek/OpenRouter/xAI key management, are also
-    available from the running application's **Accounts** page.
+    **DeepSeek API key**, **OpenRouter API key**, **xAI API key**, or **Magpie gateway
+    key**. Follow the provider guide above to obtain the correct credential. The CLI
+    configures keys and Codex login; Claude and xAI device login, plus
+    DeepSeek/OpenRouter/xAI/Magpie key management, are also available from the running
+    application's **Accounts** page.
   </Step>
   <Step title="Start or recreate the stack">
     ```bash
@@ -87,7 +92,7 @@ are stored under `ENGINE_CODEX_ACCOUNTS_HOST`, which defaults to
 defaults to `./.data/claude`; a Grok/xAI login is stored under
 `ENGINE_GROK_HOME_HOST` / `ENGINE_GROK_ACCOUNTS_HOST`, which default to `./.data/grok`
 and `./.data/grok-accounts`. The Accounts page keeps Codex/Claude/xAI account paths and
-its DeepSeek, OpenRouter, and xAI keys synchronized with `.env`, and mirrors those keys
+its DeepSeek, OpenRouter, xAI, and Magpie keys synchronized with `.env`, and mirrors those keys
 under `.data/engine/credentials` so running services see changes immediately. `.env` and
 `.data/` are ignored by Git.
 
@@ -110,7 +115,7 @@ engine receives the actual credential when it starts a model harness.
 Next: configure the recommended [Codex provider](/ai-provider-setup/codex),
 [Claude Code](/ai-provider-setup/claude-code), or
 [DeepSeek](/ai-provider-setup/deepseek), [OpenRouter](/ai-provider-setup/openrouter),
-or [xAI](/ai-provider-setup/xai).
+[xAI](/ai-provider-setup/xai), or [Magpie](/ai-provider-setup/magpie).
 
 Canceling a login or letting it expire prevents that attempt from registering an account, even if buffered provider output arrives later. Once the completed login is being saved, cancellation returns a conflict instead of reporting that the save was canceled; wait for the saved account to appear.
 

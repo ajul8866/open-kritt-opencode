@@ -214,6 +214,9 @@ def prepare_job_workspace(
         _copy_credential_files(Path(codex_source), codex_home, ("auth.json",))
     elif needs_codex_home and selected_provider == "openrouter":
         _prepare_openrouter_codex_home(codex_home)
+    elif needs_codex_home:
+        # Codex refuses to start when CODEX_HOME names a missing folder.
+        codex_home.mkdir(parents=True, exist_ok=True)
     if needs_claude_home and selected_provider == "claude" and claude_source:
         claude_oauth_expires_at_ms = prepare_claude_job_credentials(
             Path(claude_source),
@@ -222,7 +225,7 @@ def prepare_job_workspace(
         )
         _prepare_claude_config(claude_home)
     elif needs_claude_home:
-        # OpenRouter uses an API key and must not inherit Anthropic OAuth,
+        # OpenRouter and magpie use an API key and must not inherit Anthropic OAuth,
         # project settings, hooks, or MCP servers from the operator's profile.
         _prepare_claude_config(claude_home)
     if needs_grok_home and grok_source:

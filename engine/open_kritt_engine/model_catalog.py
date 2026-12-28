@@ -18,6 +18,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from .codex_auth import isolated_codex_home
+from .magpie import MagpieError
+from .magpie import fetch_magpie_models as list_magpie_models
 from .provider_credentials import provider_environment
 
 LOGGER = logging.getLogger("open_kritt_engine")
@@ -546,6 +548,30 @@ def fetch_deepseek_models(api_key: str, timeout_seconds: float) -> tuple[list[di
     return models, default_model
 
 
+def fetch_magpie_models(env: Mapping[str, str], timeout_seconds: float) -> tuple[list[dict[str, Any]], str]:
+    """List the models that the configured magpie gateway key may use."""
+
+    try:
+        gateway_models = list_magpie_models(env, timeout_seconds)
+    except MagpieError as exc:
+        # Its messages are fixed text, and the address is the operator's to fix.
+        LOGGER.warning("magpie model catalog: %s", exc)
+        raise ModelCatalogError(str(exc)) from exc
+    models, default_model = normalize_catalog_models(
+        [
+            {
+                "model": model.id,
+                "displayName": model.label,
+                "supportedReasoningEfforts": _thinking_efforts(list(model.reasoning_levels)) or ["default"],
+            }
+            for model in gateway_models
+        ]
+    )
+    if not models:
+        raise ModelCatalogError("magpie model catalog was empty")
+    return models, default_model
+
+
 def fetch_xai_models(api_key: str, timeout_seconds: float) -> tuple[list[dict[str, Any]], str]:
     """List models available under the configured xAI API key."""
 
@@ -618,6 +644,7 @@ class ModelCatalogRefresher:
         fetch_codex: CatalogFetcher | None = None,
         fetch_anthropic: CatalogFetcher | None = None,
         fetch_deepseek: CatalogFetcher | None = None,
+        fetch_magpie: CatalogFetcher | None = None,
         fetch_openrouter: CatalogFetcher | None = None,
         fetch_xai: CatalogFetcher | None = None,
         codex_cli_gate: Any | None = None,
@@ -628,6 +655,7 @@ class ModelCatalogRefresher:
         self.fetch_codex = fetch_codex
         self.fetch_anthropic = fetch_anthropic
         self.fetch_deepseek = fetch_deepseek
+        self.fetch_magpie = fetch_magpie
         self.fetch_openrouter = fetch_openrouter
         self.fetch_xai = fetch_xai
         self.codex_cli_gate = codex_cli_gate
@@ -656,6 +684,9 @@ class ModelCatalogRefresher:
                 lambda: fetch_deepseek_models(env["DEEPSEEK_API_KEY"], self.timeout_seconds)
             )
             outcomes["deepseek"] = self._refresh_provider("deepseek", fetch_deepseek)
+        if _clean_text(env.get("MAGPIE_API_KEY")):
+            fetch_magpie = self.fetch_magpie or (lambda: fetch_magpie_models(env, self.timeout_seconds))
+            outcomes["magpie"] = self._refresh_provider("magpie", fetch_magpie)
         if _clean_text(env.get("OPENROUTER_API_KEY")):
             fetch_openrouter = self.fetch_openrouter or (
                 lambda: fetch_openrouter_models(env["OPENROUTER_API_KEY"], self.timeout_seconds)

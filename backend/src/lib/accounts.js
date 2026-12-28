@@ -11,6 +11,8 @@ const EXECUTOR_VIEW_URL = process.env.EXECUTOR_VIEW_URL || 'http://executor-view
 const EXECUTOR_VIEW_INTERNAL_TOKEN_FILE =
   process.env.EXECUTOR_VIEW_INTERNAL_TOKEN_FILE || '/executor-auth/internal-token';
 const EXECUTOR_ACCOUNT_PROVIDER_IDS = ['codex', 'claude', 'openrouter', 'xai'];
+// API-key providers whose account details the executor view does not check.
+const LOCAL_ACCOUNT_PROVIDER_IDS = ['deepseek', 'magpie'];
 const EXECUTOR_ACCOUNT_TIMEOUT_MS = 180000;
 const ACCOUNT_STATUS_KINDS = new Set(['available', 'limited', 'stale', 'expired', 'warning', 'missing']);
 const VERIFIED_ACCESS_STATUSES = new Set([
@@ -386,7 +388,7 @@ export function getAccountsSummary({ statusOptions } = {}) {
 export async function getAccountProvider(providerId, { refresh = false, statusOptions, executorOptions } = {}) {
   const status = providerCredentialStatuses(statusOptions).find((provider) => provider.id === providerId);
   if (!status) return null;
-  if (providerId === 'deepseek') {
+  if (LOCAL_ACCOUNT_PROVIDER_IDS.includes(providerId)) {
     return { ...buildAccountsOverview([status], null, readAccountActivity()).providers[0], loadError: null };
   }
   const executorProvider = await fetchExecutorProvider(providerId, { refresh, ...executorOptions });

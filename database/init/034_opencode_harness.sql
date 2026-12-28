@@ -13,7 +13,7 @@ ALTER TABLE public.generations
     DROP CONSTRAINT IF EXISTS generations_thinking_effort_check,
     DROP CONSTRAINT IF EXISTS generations_check,
     ADD CONSTRAINT generations_model_provider_check
-        CHECK (model_provider IN ('codex', 'claude', 'openrouter', 'xai', 'deepseek')),
+        CHECK (model_provider IN ('codex', 'claude', 'openrouter', 'xai', 'deepseek', 'magpie')),
     ADD CONSTRAINT generations_harness_check
         CHECK (harness IN ('codex', 'claude-code', 'grok-build', 'opencode')),
     ADD CONSTRAINT generations_thinking_effort_check
@@ -24,5 +24,6 @@ ALTER TABLE public.generations
             (model_provider = 'claude' AND harness IN ('claude-code', 'opencode')) OR
             (model_provider = 'openrouter' AND harness IN ('codex', 'claude-code', 'opencode')) OR
             (model_provider = 'xai' AND harness IN ('grok-build', 'opencode')) OR
-            (model_provider = 'deepseek' AND harness IN ('codex', 'opencode'))
+            (model_provider = 'deepseek' AND harness IN ('codex', 'opencode')) OR
+            (model_provider = 'magpie' AND harness IN ('claude-code', 'codex', 'opencode'))
         );

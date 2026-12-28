@@ -55,6 +55,12 @@ describe('generation failure presentation', () => {
     expect(model.configuration).toContainEqual({ label: 'Harness', value: 'OpenCode' });
   });
 
+  it('labels Magpie in failure details', () => {
+    const model = generationFailureViewModel({ id: '1', modelProvider: 'magpie', harness: 'claude-code' });
+
+    expect(model.configuration).toContainEqual({ label: 'Provider', value: 'Magpie' });
+  });
+
   it('labels xAI Grok Build configuration in failure details', () => {
     const view = generationFailureViewModel(
       {

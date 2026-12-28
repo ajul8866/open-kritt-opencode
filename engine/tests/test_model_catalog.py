@@ -524,18 +524,21 @@ def test_refresher_persists_only_configured_provider_catalogs():
             "isDefault": True,
         }
     ]
+    magpie_models = [{"id": "group/example", "label": "Example", "thinkingEfforts": ["low", "high"], "isDefault": True}]
     refresher = ModelCatalogRefresher(
         db,
         env={
             "CODEX_API_KEY": "codex-key",
             "ANTHROPIC_API_KEY": "anthropic-key",
             "DEEPSEEK_API_KEY": "deepseek-key",
+            "MAGPIE_API_KEY": "magpie-key",
             "OPENROUTER_API_KEY": "openrouter-key",
             "XAI_API_KEY": "xai-key",
         },
         fetch_codex=lambda: (codex_models, "gpt-5-codex"),
         fetch_anthropic=lambda: (claude_models, "claude-sonnet-4"),
         fetch_deepseek=lambda: (deepseek_models, "deepseek-flash"),
+        fetch_magpie=lambda: (magpie_models, "group/example"),
         fetch_openrouter=lambda: (openrouter_models, "vendor/code-model"),
         fetch_xai=lambda: (xai_models, "grok-4.5"),
     )
@@ -544,6 +547,7 @@ def test_refresher_persists_only_configured_provider_catalogs():
         "codex": True,
         "claude": True,
         "deepseek": True,
+        "magpie": True,
         "openrouter": True,
         "xai": True,
     }
@@ -551,11 +555,12 @@ def test_refresher_persists_only_configured_provider_catalogs():
         {"provider": "codex", "models": codex_models, "default_model": "gpt-5-codex"},
         {"provider": "claude", "models": claude_models, "default_model": "claude-sonnet-4"},
         {"provider": "deepseek", "models": deepseek_models, "default_model": "deepseek-flash"},
+        {"provider": "magpie", "models": magpie_models, "default_model": "group/example"},
         {"provider": "openrouter", "models": openrouter_models, "default_model": "vendor/code-model"},
         {"provider": "xai", "models": xai_models, "default_model": "grok-4.5"},
     ]
     assert db.errors == []
-    assert [conn.commits for conn in db.connections] == [1, 1, 1, 1, 1]
+    assert [conn.commits for conn in db.connections] == [1, 1, 1, 1, 1, 1]
 
 
 def test_refresher_preserves_existing_catalog_on_provider_failure():

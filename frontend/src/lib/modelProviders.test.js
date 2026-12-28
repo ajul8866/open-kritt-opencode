@@ -78,9 +78,9 @@ describe('configuredModelProviders', () => {
   it('uses only supported provider IDs returned by the API', () => {
     expect(
       configuredModelProviders({
-        providers: ['OPENROUTER', 'unknown', 'claude', 'codex', 'codex', 'xai', 'deepseek'],
+        providers: ['OPENROUTER', 'unknown', 'claude', 'codex', 'codex', 'xai', 'magpie', 'deepseek'],
       })
-    ).toEqual(['codex', 'claude', 'openrouter', 'xai', 'deepseek']);
+    ).toEqual(['codex', 'claude', 'openrouter', 'xai', 'deepseek', 'magpie']);
   });
 
   it('handles empty and malformed availability responses', () => {
@@ -354,6 +354,28 @@ describe('model provider harnesses', () => {
       'high',
       'max',
     ]);
+  });
+
+  it('runs Magpie models through three harnesses and starts with Claude Code', () => {
+    expect(harnessesForModelProvider('magpie')).toEqual(['claude-code', 'codex', 'opencode']);
+    expect(defaultHarnessForModelProvider('magpie')).toBe('claude-code');
+  });
+
+  it('takes the Magpie default model from its catalog', () => {
+    const catalog = configuredModelCatalog({
+      providers: [
+        {
+          provider: 'magpie',
+          input: 'select',
+          status: 'ready',
+          defaultModel: 'group/example',
+          models: [{ id: 'group/example', label: 'Example', isDefault: true, thinkingEfforts: ['low', 'max'] }],
+        },
+      ],
+    });
+
+    expect(modelForCatalogChange('gpt-5-codex', 'codex', 'magpie', catalog)).toBe('group/example');
+    expect(thinkingEffortsForModel(catalog, 'magpie', 'group/example', [], 'codex')).toEqual(['low', 'max']);
   });
 
   it('returns no harness for an unsupported provider', () => {

@@ -244,6 +244,24 @@ test('DeepSeek requires an exact model from its refreshed catalog', () => {
   assert.equal(isCachedModel('deepseek', 'unlisted-model', catalog), false);
 });
 
+test('Magpie requires an exact model from its refreshed catalog', () => {
+  const catalog = {
+    provider: 'magpie',
+    models: [{ id: 'group/example', label: 'Example', thinkingEfforts: ['low', 'high'], isDefault: true }],
+    defaultModel: 'group/example',
+  };
+
+  assert.deepEqual(buildModelCatalogResponse(['magpie'], [catalog]).providers[0], {
+    provider: 'magpie',
+    input: 'select',
+    models: catalog.models,
+    defaultModel: 'group/example',
+    status: 'ready',
+  });
+  assert.equal(isCachedModel('magpie', 'group/example', catalog), true);
+  assert.equal(isCachedModel('magpie', 'group/other', catalog), false);
+});
+
 test('a last refresh error retains a previously valid cached catalog', () => {
   const catalog = {
     provider: 'codex',
