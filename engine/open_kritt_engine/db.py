@@ -1136,11 +1136,13 @@ class Database:
         return int(row["count"])
 
     def next_post_process_batch_index(self, conn, scan_id: int, kind: str) -> int:
+        # Batches run one at a time, so a failed or interrupted batch is always the next one.
+        # Reusing its index makes the retry part of the job that was already counted.
         row = conn.execute(
             """
             SELECT coalesce(max(batch_index), 0) + 1 AS batch_index
             FROM workflows.post_process_metadata
-            WHERE scan_id = %s AND kind = %s
+            WHERE scan_id = %s AND kind = %s AND status = 'completed'
             """,
             (scan_id, kind),
         ).fetchone()

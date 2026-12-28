@@ -26,6 +26,8 @@ and whether that value is live or needs an engine container recreation.
 Live changes affect future work; already-running model calls keep the values they
 started with. In the bundled Docker Compose deployment, settings are also written to
 the project `.env` file so a future `docker compose up` recreation keeps them.
+When the engine starts, it applies an environment value only if that value is new or has
+changed since the last start, so restarting the container does not undo a live change.
 
 Numeric startup settings must be finite. Invalid values such as `NaN` or
 `Infinity` use the setting's default, just like other invalid numeric text.

@@ -1,8 +1,11 @@
+import json
 import math
 import os
 from pathlib import Path
 
 RUNTIME_CONFIG_FILENAME = "engine-runtime.env"
+SYNCED_ENVIRONMENT_SUFFIX = ".synced.json"
+ACCOUNT_HOME_KEYS = frozenset({"ENGINE_CODEX_HOME", "ENGINE_CLAUDE_HOME", "ENGINE_GROK_HOME"})
 RUNTIME_ENV_ALIASES = {
     "ENGINE_WORKER_COUNT": ("ENGINE_WORKER_COUNT", "ENGINE_WORKERS"),
     "ENGINE_MAX_CONCURRENT_SCANS": ("ENGINE_MAX_CONCURRENT_SCANS",),
@@ -77,7 +80,8 @@ def ensure_runtime_config_file(data_dir: str | None = None) -> Path:
     lines = [
         "# open-kritt live engine runtime config",
         "# Edit this file while the engine is running to change future job pickup.",
-        "# Explicit environment values are synced here once at each engine startup.",
+        "# An explicit environment value is applied here at engine startup when it is new or has changed.",
+        "# Edits made here or in Settings therefore survive an engine restart.",
         "# Existing provider calls keep their current account until they finish.",
         "# ENGINE_WORKER_COUNT=0 pauses new job pickup without killing running jobs.",
         "# ENGINE_MAX_CONCURRENT_SCANS caps immediate scans; queued work waits for an empty active pool.",
@@ -111,7 +115,10 @@ def ensure_runtime_config_file(data_dir: str | None = None) -> Path:
 
 
 def sync_runtime_config_file(data_dir: str | None = None) -> Path:
-    """Apply explicitly supplied startup environment values to the live config.
+    """Apply new or changed startup environment values to the live config.
+
+    A container restart supplies the same environment again, so an unchanged value
+    must not replace an edit made in Settings after it was first applied.
 
     The runtime file remains the source for live account selection. Once
     ENGINE_CODEX_HOME exists there, preserve Accounts/setup changes across engine
@@ -124,13 +131,33 @@ def sync_runtime_config_file(data_dir: str | None = None) -> Path:
             if env_name in os.environ:
                 updates[runtime_name] = os.environ[env_name]
                 break
-    if not updates:
+    synced_path = path.with_name(path.name + SYNCED_ENVIRONMENT_SUFFIX)
+    synced = _read_synced_environment(synced_path)
+    current = {key: value for key, value in updates.items() if key not in ACCOUNT_HOME_KEYS}
+    if updates and not _apply_environment_values(path, updates, unchanged=current.items() & synced.items()):
         return path
+    if current != synced:
+        # Written last: if this fails, the next startup only repeats the update above.
+        _write_text_atomically(synced_path, json.dumps(current, sort_keys=True) + "\n")
+    return path
 
+
+def _read_synced_environment(path: Path) -> dict[str, str]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {key: value for key, value in payload.items() if isinstance(value, str)}
+
+
+def _apply_environment_values(path: Path, updates: dict[str, str], *, unchanged: set[tuple[str, str]]) -> bool:
+    preserved = ACCOUNT_HOME_KEYS | {key for key, _value in unchanged}
     try:
         original = path.read_text(encoding="utf-8")
     except OSError:
-        return path
+        return False
     lines = original.splitlines()
     found: set[str] = set()
     for index, line in enumerate(lines):
@@ -142,7 +169,7 @@ def sync_runtime_config_file(data_dir: str | None = None) -> Path:
         key = stripped.split("=", 1)[0].strip()
         if key in updates:
             found.add(key)
-            if key not in {"ENGINE_CODEX_HOME", "ENGINE_CLAUDE_HOME", "ENGINE_GROK_HOME"}:
+            if key not in preserved:
                 lines[index] = f"{key}={_quote_env_value(updates[key])}"
     remaining = {key: value for key, value in updates.items() if key not in found}
     if remaining:
@@ -150,13 +177,15 @@ def sync_runtime_config_file(data_dir: str | None = None) -> Path:
             lines.append("")
         lines.extend(f"{key}={_quote_env_value(value)}" for key, value in remaining.items())
     updated = "\n".join(lines) + "\n"
-    if updated == original:
-        return path
+    if updated != original:
+        _write_text_atomically(path, updated)
+    return True
 
+
+def _write_text_atomically(path: Path, text: str) -> None:
     tmp_path = path.with_suffix(path.suffix + ".tmp")
-    tmp_path.write_text(updated, encoding="utf-8")
+    tmp_path.write_text(text, encoding="utf-8")
     os.replace(tmp_path, path)
-    return path
 
 
 def read_runtime_config(data_dir: str | None = None) -> dict[str, str]:

@@ -272,9 +272,16 @@ def copy_checkout(src_dir: str, dest_dir: str, *, shared: bool = False, hardlink
     if shared:
         cmd.append("--shared")
     else:
-        cmd.append("--no-hardlinks")
+        # A self-contained checkout of the current commit, like a commit-pinned cache entry.
+        cmd.extend(["--no-local", "--depth=1"])
     cmd.extend([src_dir, dest_dir])
     _run(cmd)
+    origin = subprocess.run(
+        ["git", "config", "--get", "remote.origin.url"], cwd=src_dir, text=True, capture_output=True, check=False
+    ).stdout.strip()
+    if origin:
+        # The clone would otherwise fetch from src_dir, which a job container cannot see.
+        _run(["git", "remote", "set-url", "origin", origin], cwd=dest_dir)
     checked_out = _run(["git", "rev-parse", "HEAD"], cwd=dest_dir)
     return dest_dir, checked_out
 

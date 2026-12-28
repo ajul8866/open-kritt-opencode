@@ -595,7 +595,7 @@ def test_prepare_dependency_workspace_writes_manifest_and_layout(monkeypatch, tm
         return str(path), f"commit-{repo_full.split('/')[-1]}"
 
     def fake_copy_checkout(src_dir, dest_dir, *, shared=False, hardlink=False):
-        assert shared is True
+        assert shared is False
         assert hardlink is False
         src = Path(src_dir)
         dest = Path(dest_dir)
@@ -754,7 +754,7 @@ def test_checkout_cache_falls_back_when_configured_cache_is_read_only(monkeypatc
     assert manifest["primary"]["commit"] == "commit-repo"
 
 
-def test_ready_checkout_cache_skips_fetch_and_uses_shared_clone(monkeypatch, tmp_path):
+def test_ready_checkout_cache_skips_fetch_and_is_copied_for_each_job(monkeypatch, tmp_path):
     def fake_checkout_repo(repo_full, commit_sha, base_dir, github_token=None):
         path = Path(base_dir) / repo_full.replace("/", "__")
         path.mkdir(parents=True, exist_ok=True)
@@ -801,7 +801,7 @@ def test_ready_checkout_cache_skips_fetch_and_uses_shared_clone(monkeypatch, tmp
 
     assert prepared.manifest["primary"]["commit"] == "commit-repo"
     assert prepared.manifest["dependencies"][0]["commit"] == "commit-agave"
-    assert [call[2] for call in clone_calls] == [True, True]
+    assert [call[2] for call in clone_calls] == [False, False]
     assert [call[3] for call in clone_calls] == [False, False]
 
 
@@ -860,7 +860,7 @@ def test_claude_workspace_skips_codex_home_and_uses_writable_job_checkout(monkey
     assert claude_bundle_file.exists()
     assert "Skill content" in claude_bundle_file.read_text(encoding="utf-8")
     assert prepared.workspace.codex_source_home is None
-    assert [call[2] for call in clone_calls] == [True, True]
+    assert [call[2] for call in clone_calls] == [False, False]
     assert [call[3] for call in clone_calls] == [False, False]
     assert "OPEN_KRITT_WORKSPACE_READONLY" not in prepared.workspace.env
     assert Path(prepared.repo_dir) == Path(prepared.workspace.root_dir) / "workspace"
@@ -904,7 +904,7 @@ def test_claude_workspaces_are_writable_per_job_copies(monkeypatch, tmp_path):
         harness_name="claude-code",
     )
 
-    assert [call[2] for call in clone_calls] == [True, True]
+    assert [call[2] for call in clone_calls] == [False, False]
     assert [call[3] for call in clone_calls] == [False, False]
     assert (Path(prepared.workspace.root_dir) / "workspace").is_dir()
     assert "OPEN_KRITT_WORKSPACE_READONLY" not in prepared.workspace.env
@@ -1108,6 +1108,31 @@ def test_codex_resume_keeps_native_fast_mode(monkeypatch, tmp_path):
     assert result.payload == marked({"stub": True, "stub_explanation": "No matching records.", "results": []})
     assert "features.fast_mode=true" in captured["cmd"]
     assert 'service_tier="fast"' in captured["cmd"]
+
+
+def test_codex_resume_uses_the_same_openrouter_model_as_the_first_call(monkeypatch, tmp_path):
+    captured = {}
+    output_path = tmp_path / "resume-output.json"
+
+    def fake_run_process(cmd, prompt, cwd, timeout, env=None):
+        captured["cmd"] = cmd
+        output_path.write_text(json.dumps(marked({"stub": True, "stub_explanation": "", "results": []})))
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+    monkeypatch.setattr(harnesses, "_run_process", fake_run_process)
+
+    CodexHarness(timeout_seconds=5, model_provider="openrouter")._resume_for_json(
+        session_id="session-1",
+        schema=output_schema('{"thing":"string"}', multi_output=False),
+        schema_path=str(tmp_path / "schema.json"),
+        output_path=str(output_path),
+        repo_dir=str(tmp_path),
+        model="glm-5.2",
+        thinking_effort="low",
+        env={"HOME": str(tmp_path), "CODEX_HOME": str(tmp_path / ".codex")},
+    )
+
+    assert captured["cmd"][captured["cmd"].index("-m") + 1] == "z-ai/glm-5.2"
 
 
 def test_codex_harness_extracts_fenced_json_from_text_result(monkeypatch):
@@ -3312,6 +3337,9 @@ def test_post_processing_harness_uses_dependency_workspace(monkeypatch, tmp_path
         def connect(self):
             yield FakeConn()
 
+        def load_scan(self, _conn, _scan_id):
+            return {**scan(), "status": "post_processing"}
+
         def update_post_process_metadata(self, _conn, metadata_id, **kwargs):
             self.updates.append({"metadata_id": metadata_id, **kwargs})
 
@@ -3378,6 +3406,9 @@ def test_post_processing_does_not_retry_permanent_harness_failures(monkeypatch, 
         def connect(self):
             yield FakeConn()
 
+        def load_scan(self, _conn, _scan_id):
+            return {**scan(), "status": "post_processing"}
+
         def update_post_process_metadata(self, _conn, metadata_id, **kwargs):
             self.updates.append({"metadata_id": metadata_id, **kwargs})
 
@@ -3439,6 +3470,9 @@ def test_post_processing_uses_the_cyber_safety_retry_limit(monkeypatch, tmp_path
         def connect(self):
             yield FakeConn()
 
+        def load_scan(self, _conn, _scan_id):
+            return {**scan(), "status": "post_processing"}
+
         def update_post_process_metadata(self, _conn, metadata_id, **kwargs):
             self.updates.append({"metadata_id": metadata_id, **kwargs})
 
@@ -3499,6 +3533,9 @@ def test_post_processing_preserves_rate_limit_for_scan_retry(monkeypatch, tmp_pa
         @contextmanager
         def connect(self):
             yield FakeConn()
+
+        def load_scan(self, _conn, _scan_id):
+            return {**scan(), "status": "post_processing"}
 
         def update_post_process_metadata(self, _conn, metadata_id, **kwargs):
             self.updates.append({"metadata_id": metadata_id, **kwargs})

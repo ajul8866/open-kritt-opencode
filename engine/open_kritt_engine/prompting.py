@@ -201,14 +201,19 @@ def patched_since_workspace_history_context(
     *,
     fetch_timeout: int = PATCH_HISTORY_FETCH_TIMEOUT,
     github_token: str | None = None,
+    dependency_dirs: dict[str, str] | None = None,
 ) -> str:
-    """Compare the finding's owning repository and exact path with its default branch."""
+    """Compare the finding's owning repository and exact path with its default branch.
+
+    `dependency_dirs` maps a dependency alias to its checkout when it is not inside `repo_dir`.
+    """
 
     selected, selected_repo_dir, relative_path = _select_patch_history_repository(
         repo_dir,
         manifest,
         scan,
         finding_file_path,
+        dependency_dirs,
     )
     selected_scan = {
         "id": scan.get("id"),
@@ -425,6 +430,7 @@ def _select_patch_history_repository(
     manifest: dict[str, Any] | None,
     scan: dict[str, Any],
     finding_file_path: str | None,
+    dependency_dirs: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], Path, str]:
     manifest = manifest if isinstance(manifest, dict) else {}
     primary = manifest.get("primary") if isinstance(manifest.get("primary"), dict) else {}
@@ -443,7 +449,7 @@ def _select_patch_history_repository(
         alias = str(dependency.get("alias") or dependency.get("relative_path") or "").strip("/")
         if alias and parts and parts[0] == alias:
             relative_path = "/".join(parts[1:])
-            return dependency, Path(repo_dir) / alias, relative_path
+            return dependency, Path((dependency_dirs or {}).get(alias) or Path(repo_dir) / alias), relative_path
     return primary, Path(repo_dir), path
 
 

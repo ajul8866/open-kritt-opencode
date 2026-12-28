@@ -2,13 +2,17 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from open_kritt_engine import prompting as prompting_module
+from open_kritt_engine import repository
 from open_kritt_engine.prompting import (
     patched_since_history_context,
     patched_since_prompt,
     patched_since_workspace_history_context,
     render_prompt,
 )
+from open_kritt_engine.workspace import prepare_dependency_workspace
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -328,3 +332,64 @@ def test_patched_since_does_not_cache_transient_fetch_failure(monkeypatch, tmp_p
     patched_since_history_context(str(checkout), _scan(target))
 
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("revision", ["commit", "branch"])
+def test_copied_job_workspaces_can_be_compared_with_their_upstream(monkeypatch, tmp_path, revision):
+    remotes, vulnerable, fixed = {}, {}, {}
+    for name in ("app", "library"):
+        upstream = tmp_path / f"{name}-upstream"
+        upstream.mkdir()
+        _git(upstream, "init", "--initial-branch=main")
+        (upstream / "check.rs").write_text("accept_everything();\n", encoding="utf-8")
+        vulnerable[name] = _commit(upstream, "accept everything")
+        _git(upstream, "branch", "release")
+        remotes[name] = tmp_path / f"{name}.git"
+        subprocess.run(["git", "clone", "--bare", str(upstream), str(remotes[name])], check=True, capture_output=True)
+        (upstream / "check.rs").write_text("validate_input();\n", encoding="utf-8")
+        fixed[name] = _commit(upstream, "validate input")
+        _git(upstream, "push", str(remotes[name]), "main")
+    monkeypatch.setattr(repository, "github_clone_url", lambda repo_full: str(remotes[repo_full.split("/")[1]]))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    def requested(name):
+        return vulnerable[name] if revision == "commit" else "release"
+
+    prepared = prepare_dependency_workspace(
+        data_dir=str(tmp_path / "data"),
+        checkout_cache_dir=str(tmp_path / "cache"),
+        metadata_id=1,
+        scan={
+            "id": 58,
+            "repo_full": "owner/app",
+            "repo_kind": "remote",
+            "commit_sha": requested("app"),
+            "dependencies_detail": [
+                {"kind": "remote", "repo_full": "owner/library", "commit_sha": requested("library")}
+            ],
+        },
+        harness_name="codex",
+        model_provider="openrouter",
+    )
+
+    for name, relative_path in (("app", "."), ("library", "library")):
+        context = json.loads(
+            patched_since_workspace_history_context(
+                prepared.source_repo_dir,
+                prepared.manifest,
+                _scan(prepared.checked_out_commit),
+                f"{relative_path}/check.rs",
+                dependency_dirs=prepared.dependency_source_dirs,
+            )
+        )
+        assert context["status"] == "available"
+        assert context["target_commit"] == vulnerable[name]
+        assert context["default_branch"]["commit"] == fixed[name]
+        assert "validate_input" in context["path_comparison"]["diff"]
+
+        # The job container sees only this directory, not the shared checkout cache.
+        checkout = Path(prepared.repo_dir) / relative_path
+        git = ["git", "-c", "safe.directory=*", "-C", str(checkout)]
+        origin = subprocess.run([*git, "remote", "get-url", "origin"], check=True, capture_output=True, text=True)
+        assert origin.stdout.strip() == str(remotes[name])
+        assert not (checkout / ".git" / "objects" / "info" / "alternates").exists()

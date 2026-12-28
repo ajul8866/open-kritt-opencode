@@ -1,10 +1,12 @@
 import subprocess
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from open_kritt_engine import repository
+from open_kritt_engine import workspace as workspace_module
 from open_kritt_engine.config import EngineConfig
 from open_kritt_engine.models import ModelSelection
 from open_kritt_engine.post_processing import PostProcessor
@@ -216,6 +218,37 @@ def test_engine_startup_syncs_explicit_env_without_disabling_live_edits(monkeypa
     assert runtime_int("ENGINE_WORKER_COUNT", 25, data_dir=str(data_dir), minimum=0) == 3
 
 
+def test_live_edits_survive_a_restart_until_the_environment_value_changes(monkeypatch, tmp_path):
+    runtime_path = tmp_path / "engine-runtime.env"
+    monkeypatch.delenv("ENGINE_RUNTIME_CONFIG_PATH", raising=False)
+    for aliases in RUNTIME_ENV_ALIASES.values():
+        for name in aliases:
+            monkeypatch.delenv(name, raising=False)
+
+    def restart(worker_count):
+        if worker_count is None:
+            monkeypatch.delenv("ENGINE_WORKER_COUNT", raising=False)
+        else:
+            monkeypatch.setenv("ENGINE_WORKER_COUNT", worker_count)
+        sync_runtime_config_file(str(tmp_path))
+        return parse_env_text(runtime_path.read_text(encoding="utf-8"))["ENGINE_WORKER_COUNT"]
+
+    def edit(previous, value):
+        text = runtime_path.read_text(encoding="utf-8")
+        runtime_path.write_text(
+            text.replace(f"ENGINE_WORKER_COUNT={previous}", f"ENGINE_WORKER_COUNT={value}"), encoding="utf-8"
+        )
+
+    assert restart("2") == "2"
+    edit(2, 6)
+    assert restart("2") == "6"
+    assert restart("4") == "4"
+    edit(4, 5)
+    assert restart("4") == "5"
+    assert restart(None) == "5"
+    assert restart("4") == "4"
+
+
 def test_engine_uses_conservative_worker_default(monkeypatch, tmp_path):
     for name in (
         "ENGINE_WORKER_COUNT",
@@ -391,3 +424,68 @@ def test_fast_mode_keeps_normal_tier_when_catalog_read_fails(caplog):
 
     assert worker._codex_fast_mode_for_selection(selection) is False
     assert "could not verify Codex Fast Mode support" in caplog.text
+
+
+@pytest.mark.parametrize("second_job", ["checkout", "restore"])
+def test_a_second_job_waits_for_a_checkout_that_is_still_being_created(monkeypatch, tmp_path, second_job):
+    scan = {"id": 5, "repo_full": "owner/repo", "repo_kind": "remote", "commit_sha": "abc1234"}
+    cache_dir = tmp_path / "cache"
+    name = "owner__repo@abc1234"
+    persisted = tmp_path / "persisted" / "scan-5" / "cache" / name / "owner__repo"
+    persisted.mkdir(parents=True)
+    started = threading.Event()
+    second_started = threading.Event()
+    clones = []
+
+    def slow_checkout(_repo_full, _commit, base_dir, _token=None):
+        clones.append(base_dir)
+        repo_dir = Path(base_dir) / "owner__repo"
+        (repo_dir / ".git").mkdir(parents=True, exist_ok=True)
+        partial = repo_dir / "partial.txt"
+        partial.write_text("first half", encoding="utf-8")
+        started.set()
+        second_started.wait(timeout=5)
+        threading.Event().wait(0.3)
+        assert partial.read_text(encoding="utf-8") == "first half"
+        (repo_dir / "repo.txt").write_text("done", encoding="utf-8")
+        return str(repo_dir), "abc1234"
+
+    monkeypatch.setattr(workspace_module, "checkout_repo", slow_checkout)
+    monkeypatch.setattr(
+        workspace_module, "_git_head_commit", lambda path: "abc1234" if (Path(path) / "repo.txt").is_file() else None
+    )
+
+    def checkout():
+        return workspace_module._checkout_scan_repo_to_cache(
+            cache_dir=cache_dir,
+            kind="remote",
+            repo_full="owner/repo",
+            commit_sha="abc1234",
+            github_token=None,
+            scan_id=5,
+        )
+
+    results = []
+    errors = []
+
+    def first():
+        try:
+            results.append(checkout())
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    assert started.wait(timeout=5)
+    second_started.set()
+    if second_job == "checkout":
+        results.append(checkout())
+    else:
+        workspace_module.restore_persistent_scan_checkout_cache(
+            checkout_cache_dir=str(cache_dir), checkout_cache_persist_dir=str(tmp_path / "persisted"), scan=scan
+        )
+    thread.join(timeout=10)
+
+    assert errors == []
+    assert len(clones) == 1
+    assert set(results) == {(str(cache_dir / name / "owner__repo"), "abc1234")}

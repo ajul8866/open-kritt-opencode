@@ -21,7 +21,7 @@ from .artifact_cleanup import (
 from .claude_auth import ClaudeCredentialRateLimited
 from .codex_updater import CodexCliGate, CodexUpdater
 from .config import EngineConfig
-from .db import QUOTA_RETRY_MAX_SECONDS, Database, now_utc
+from .db import QUOTA_RETRY_MAX_SECONDS, RATE_LIMIT_RETRY_MAX_SECONDS, Database, now_utc
 from .generation import GenerationRunner, GenerationValidationError
 from .harnesses import (
     CAPACITY_RATE_LIMIT_FAILURES,
@@ -1032,7 +1032,13 @@ class Worker:
             provider = getattr(exc, "provider", None)
             account_home = getattr(exc, "account_home", None)
             limit_kind = getattr(exc, "limit_kind", "rate_limited")
-            retry_after_seconds = max(exc.retry_after_seconds, RATE_LIMIT_RESUME_DELAY_SECONDS)
+            # Use the same ceiling as scans. A quota window can end days from now, or be reset early.
+            maximum_seconds = (
+                QUOTA_RETRY_MAX_SECONDS
+                if limit_kind in {"account_quota_limited", "subagent_limited"}
+                else RATE_LIMIT_RETRY_MAX_SECONDS
+            )
+            retry_after_seconds = min(max(exc.retry_after_seconds, RATE_LIMIT_RESUME_DELAY_SECONDS), maximum_seconds)
             if limit_kind not in CAPACITY_RATE_LIMIT_FAILURES:
                 mark_provider_account_rate_limited(provider, account_home)
                 if account_home and not provider_accounts_all_rate_limited(
@@ -1819,6 +1825,22 @@ class Worker:
                     failure_counts[failure_kind] += 1
                     if failure_counts[failure_kind] > allowed_retries:
                         break
+                except Exception as exc:
+                    # For example, the account was deactivated while this job waited for it.
+                    # A record left "running" would keep the scan waiting for it forever.
+                    with self.db.connect() as conn:
+                        self.db.update_metadata(
+                            conn,
+                            metadata_id,
+                            status="failed",
+                            error=f"step could not run: {exc}",
+                            run_time_ms=int((now_utc() - started).total_seconds() * 1000),
+                            raw_token_usage=usage,
+                            codex_session_id=codex_session_id,
+                            phase="failed",
+                        )
+                        conn.commit()
+                    raise StepExecutionError(f"step {step.id} could not run: {exc}") from exc
 
             run_time_ms = int((now_utc() - started).total_seconds() * 1000)
             exhausted_rate_limit = (

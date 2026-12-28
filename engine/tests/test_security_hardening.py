@@ -155,6 +155,26 @@ def test_snapshot_scan_runner_uses_image_workspace_without_host_workspace_mount(
     assert command[command.index("open-kritt-workspace-snapshot:test") + 1 :][:2] == ["codex", "exec"]
 
 
+def test_scan_runner_receives_the_deepseek_key_without_exposing_its_value(monkeypatch, tmp_path):
+    data_dir = tmp_path / "engine-data"
+    repo_dir = data_dir / "jobs" / "metadata-778" / "workspace"
+    home_dir = data_dir / "jobs" / "metadata-778" / "home"
+    repo_dir.mkdir(parents=True)
+    home_dir.mkdir(parents=True)
+    monkeypatch.setenv("ENGINE_DATA_DIR", str(data_dir))
+    monkeypatch.setenv("ENGINE_DOCKER_DATA_DIR_HOST", str(tmp_path / "host-engine-data"))
+    monkeypatch.setattr(harnesses.shutil, "which", lambda name: "docker" if name == "docker" else None)
+
+    command = REAL_SCAN_DOCKER_COMMAND(
+        ["codex", "exec", "-"],
+        str(repo_dir),
+        {"HOME": str(home_dir), "DEEPSEEK_API_KEY": "deepseek-secret"},
+    )
+
+    assert "DEEPSEEK_API_KEY" in [command[index + 1] for index, value in enumerate(command) if value == "--env"]
+    assert not any("deepseek-secret" in part for part in command)
+
+
 def test_prewarm_rebuilds_previous_marker_version_instead_of_promoting_it(monkeypatch, tmp_path):
     stale_base = tmp_path / "cache" / "owner__repo@HEAD"
     stale_repo = stale_base / "owner__repo"

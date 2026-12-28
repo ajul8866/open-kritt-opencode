@@ -982,6 +982,7 @@ def _scan_docker_command(
         "OPENAI_API_KEY",
         "OPENROUTER_API_KEY",
         "XAI_API_KEY",
+        "DEEPSEEK_API_KEY",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_AUTH_TOKEN",
         "ANTHROPIC_API_KEY",
@@ -1890,6 +1891,8 @@ class CodexHarness:
         env: dict[str, str],
         runner_image: str | None = None,
     ) -> HarnessResult:
+        if normalize_model_provider(self.model_provider) == "openrouter":
+            model = OPENROUTER_MODEL_ALIASES.get(model, model)
         cmd = [
             "codex",
             "exec",

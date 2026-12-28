@@ -93,7 +93,10 @@ class DependencyWorkspace:
     layout: str
     manifest_json: str
     setup_timings_ms: dict[str, int] | None = None
+    # Engine-owned checkouts behind this workspace. Git refuses to read the job's own copy
+    # from the engine because it belongs to the job user.
     source_repo_dir: str | None = None
+    dependency_source_dirs: dict[str, str] | None = None
     runner_image: str | None = None
 
 
@@ -104,6 +107,8 @@ class PreparedWorkspaceTree:
     manifest: dict[str, Any]
     layout: str
     manifest_json: str
+    source_repo_dir: str | None = None
+    dependency_source_dirs: dict[str, str] | None = None
 
 
 class _ProviderAccountGate:
@@ -405,6 +410,7 @@ def prepare_dependency_workspace(
                 manifest_json=prepared.manifest_json,
                 setup_timings_ms=timings,
                 source_repo_dir=prepared.source_repo_dir,
+                dependency_source_dirs=prepared.dependency_source_dirs,
                 runner_image=prepared.runner_image,
             )
         except WorkspaceSnapshotError as exc:
@@ -448,6 +454,8 @@ def prepare_dependency_workspace(
         layout=prepared_tree.layout,
         manifest_json=prepared_tree.manifest_json,
         setup_timings_ms=timings,
+        source_repo_dir=prepared_tree.source_repo_dir,
+        dependency_source_dirs=prepared_tree.dependency_source_dirs,
     )
 
 
@@ -474,6 +482,7 @@ def _prepare_dependency_snapshot_workspace(
 
     sources = [(primary_cache_checkout, SCAN_RUNNER_WORKDIR)]
     dependencies = []
+    dependency_source_dirs: dict[str, str] = {}
     used_aliases: set[str] = set(RESERVED_WORKSPACE_ENTRIES)
     for dep in _scan_dependencies(scan):
         kind = dep.get("kind") or "remote"
@@ -495,6 +504,7 @@ def _prepare_dependency_snapshot_workspace(
         _add_timing(timings, "checkout_cache_ms", _elapsed_ms(cache_started))
         dependency_path = f"{SCAN_RUNNER_WORKDIR}/{alias}"
         sources.append((dep_cache_checkout, dependency_path))
+        dependency_source_dirs[alias] = dep_cache_checkout
         dependencies.append(
             {
                 "kind": kind,
@@ -544,6 +554,7 @@ def _prepare_dependency_snapshot_workspace(
         layout=layout,
         manifest_json=manifest_json,
         source_repo_dir=primary_cache_checkout,
+        dependency_source_dirs=dependency_source_dirs,
         runner_image=runner_image,
     )
 
@@ -577,12 +588,12 @@ def _prepare_dependency_workspace_tree(
         repo_dir, checked_out_commit = copy_checkout(
             primary_cache_checkout,
             str(target_dir),
-            shared=True,
             hardlink=hardlink_worktree,
         )
     _add_timing(timings, "workspace_copy_ms", _elapsed_ms(copy_started))
 
     dependency_entries = []
+    dependency_source_dirs: dict[str, str] = {}
     used_aliases: set[str] = set(RESERVED_WORKSPACE_ENTRIES)
     for dep in _scan_dependencies(scan):
         kind = dep.get("kind") or "remote"
@@ -602,6 +613,7 @@ def _prepare_dependency_workspace_tree(
             scan_id=scan.get("id"),
         )
         _add_timing(timings, "checkout_cache_ms", _elapsed_ms(cache_started))
+        dependency_source_dirs[alias] = dep_cache_checkout
         dep_path = Path(repo_dir) / alias
         copy_started = time.perf_counter()
         if kind == "local":
@@ -610,7 +622,6 @@ def _prepare_dependency_workspace_tree(
             _, dep_commit = copy_checkout(
                 dep_cache_checkout,
                 str(dep_path),
-                shared=True,
                 hardlink=hardlink_worktree,
             )
         _add_timing(timings, "workspace_copy_ms", _elapsed_ms(copy_started))
@@ -647,6 +658,8 @@ def _prepare_dependency_workspace_tree(
         manifest=manifest,
         layout=layout,
         manifest_json=manifest_json,
+        source_repo_dir=primary_cache_checkout,
+        dependency_source_dirs=dependency_source_dirs,
     )
 
 
@@ -754,15 +767,18 @@ def restore_persistent_scan_checkout_cache(
     cache_dir.mkdir(parents=True, exist_ok=True)
     for cache_base in _scan_cache_bases(cache_dir, scan):
         source = persisted_cache_dir / cache_base.name
-        if not source.is_dir() or _read_ready_cache_checkout(cache_base) is not None:
+        if not source.is_dir():
             continue
-        if cache_base.exists():
-            shutil.rmtree(cache_base)
-        _copy_cache_tree(source, cache_base)
-        if _read_ready_cache_checkout(cache_base) is not None:
-            restored.append(cache_base.name)
-        else:
-            shutil.rmtree(cache_base, ignore_errors=True)
+        with _checkout_cache_lock(cache_base):
+            if _read_ready_cache_checkout(cache_base) is not None:
+                continue
+            if cache_base.exists():
+                shutil.rmtree(cache_base)
+            _copy_cache_tree(source, cache_base)
+            if _read_ready_cache_checkout(cache_base) is not None:
+                restored.append(cache_base.name)
+            else:
+                shutil.rmtree(cache_base, ignore_errors=True)
     return restored
 
 
@@ -1010,6 +1026,8 @@ def _with_display_workspace_paths(
         manifest=manifest,
         layout=layout,
         manifest_json=manifest_json,
+        source_repo_dir=prepared.source_repo_dir,
+        dependency_source_dirs=prepared.dependency_source_dirs,
     )
 
 
@@ -1176,6 +1194,20 @@ def _scan_cache_bases(cache_dir: Path, scan: dict[str, Any]) -> list[Path]:
     return unique
 
 
+@contextmanager
+def _checkout_cache_lock(cache_base: Path):
+    """Serialize checking, deleting, and filling one shared checkout.
+
+    An unfinished clone looks like a stale entry to another job, which would delete it.
+    """
+
+    lock_path = cache_base.parent / ".locks" / f"{cache_base.name}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _shared_workspace_thread_lock(lock_path), open(lock_path, "w") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        yield
+
+
 def _checkout_scan_repo_to_cache(
     *,
     cache_dir: Path,
@@ -1188,19 +1220,20 @@ def _checkout_scan_repo_to_cache(
 ) -> tuple[str, str]:
     cache_base = _checkout_cache_base(cache_dir, repo_full, commit_sha, kind=kind, scan_id=scan_id)
     try:
-        ready = _read_ready_cache_checkout(cache_base)
-        if ready is not None:
-            return ready
+        with _checkout_cache_lock(cache_base):
+            ready = _read_ready_cache_checkout(cache_base)
+            if ready is not None:
+                return ready
 
-        if cache_base.exists():
-            shutil.rmtree(cache_base)
+            if cache_base.exists():
+                shutil.rmtree(cache_base)
 
-        if kind == "local":
-            repo_dir, checked_out = snapshot_local_repo(repo_full, str(cache_base), os.getenv("LOCAL_REPOS_PATH"))
-        else:
-            repo_dir, checked_out = checkout_repo(repo_full, commit_sha, str(cache_base), github_token)
-        _write_ready_cache_checkout(cache_base, repo_dir, checked_out, kind=kind)
-        return repo_dir, checked_out
+            if kind == "local":
+                repo_dir, checked_out = snapshot_local_repo(repo_full, str(cache_base), os.getenv("LOCAL_REPOS_PATH"))
+            else:
+                repo_dir, checked_out = checkout_repo(repo_full, commit_sha, str(cache_base), github_token)
+            _write_ready_cache_checkout(cache_base, repo_dir, checked_out, kind=kind)
+            return repo_dir, checked_out
     except OSError as exc:
         if not allow_fallback or exc.errno not in {errno.EACCES, errno.EPERM, errno.EROFS}:
             raise

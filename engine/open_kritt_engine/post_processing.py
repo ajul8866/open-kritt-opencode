@@ -42,6 +42,7 @@ from .workspace import (
 BATCH_SIZE = 50
 POST_WORKSPACE_ID_OFFSET = 1_000_000_000
 IMPACT_LEVELS = {"critical", "high", "medium", "low", "informational"}
+INACTIVE_SCAN_STATUSES = {"paused", "stopped", "failed", "completed"}
 
 
 class PostProcessExecutionError(RuntimeError):
@@ -63,6 +64,10 @@ class PostProcessRateLimited(PostProcessExecutionError):
         self.provider = provider
         self.account_home = account_home
         self.limit_kind = limit_kind
+
+
+class PostProcessInterrupted(PostProcessExecutionError):
+    """The scan was paused or stopped before the next model call."""
 
 
 def dedupe_schema() -> dict[str, Any]:
@@ -452,7 +457,7 @@ class PostProcessor:
         scan_id = _int(scan["id"])
         with self.db.connect() as conn:
             current = self.db.load_scan(conn, scan_id)
-            if not current or current["status"] in {"paused", "stopped", "failed", "completed"}:
+            if not current or current["status"] in INACTIVE_SCAN_STATUSES:
                 return False
             vulnerabilities = self.db.load_vulnerabilities(conn, scan_id)
             if not vulnerabilities:
@@ -642,6 +647,13 @@ class PostProcessor:
         with self.workspace_setup_slots:
             return prepare()
 
+    def _require_active_scan(self, scan_id: int) -> None:
+        with self.db.connect() as conn:
+            current = self.db.load_scan(conn, scan_id)
+        if not current or current["status"] in INACTIVE_SCAN_STATUSES:
+            status = current["status"] if current else "missing"
+            raise PostProcessInterrupted(f"scan became {status} before the model call started")
+
     def _run_harness_with_retries(
         self,
         *,
@@ -671,6 +683,7 @@ class PostProcessor:
                         scan,
                         context.get("file_path"),
                         github_token=getattr(self.config, "github_token", None),
+                        dependency_dirs=getattr(prepared, "dependency_source_dirs", None),
                     )
                 rendered = render_prompt(prompt_template, context)
                 prompt_body = harness_prompt(rendered, multi_output=multi_output, schema=schema)
@@ -718,6 +731,9 @@ class PostProcessor:
                         data_dir=getattr(self.config, "data_dir", None),
                         env=prepared.workspace.env,
                     ):
+                        # Supplemental post-scripts are requested for scans that already ended.
+                        if kind != "supplemental_post_script":
+                            self._require_active_scan(_int(scan["id"]))
                         harness_arguments = {
                             "prompt": final_prompt,
                             "schema": schema,
@@ -922,18 +938,21 @@ class PostProcessor:
                 conn.commit()
             return True
         except Exception as exc:
+            interrupted = isinstance(exc, (PostProcessRateLimited, PostProcessInterrupted))
             run_time_ms = int((now_utc() - started).total_seconds() * 1000)
             with self.db.connect() as conn:
                 self.db.update_post_process_metadata(
                     conn,
                     metadata_id,
-                    status="interrupted" if isinstance(exc, PostProcessRateLimited) else "failed",
+                    status="interrupted" if interrupted else "failed",
                     error=str(exc),
                     run_time_ms=run_time_ms,
                     raw_token_usage=None,
-                    phase="interrupted" if isinstance(exc, PostProcessRateLimited) else "failed",
+                    phase="interrupted" if interrupted else "failed",
                 )
                 conn.commit()
+            if isinstance(exc, PostProcessInterrupted):
+                return True
             raise
 
     def _run_next_ranker_batch(self, scan: dict[str, Any], harness) -> bool:
@@ -1011,18 +1030,21 @@ class PostProcessor:
                 conn.commit()
             return True
         except Exception as exc:
+            interrupted = isinstance(exc, (PostProcessRateLimited, PostProcessInterrupted))
             run_time_ms = int((now_utc() - started).total_seconds() * 1000)
             with self.db.connect() as conn:
                 self.db.update_post_process_metadata(
                     conn,
                     metadata_id,
-                    status="interrupted" if isinstance(exc, PostProcessRateLimited) else "failed",
+                    status="interrupted" if interrupted else "failed",
                     error=str(exc),
                     run_time_ms=run_time_ms,
                     raw_token_usage=None,
-                    phase="interrupted" if isinstance(exc, PostProcessRateLimited) else "failed",
+                    phase="interrupted" if interrupted else "failed",
                 )
                 conn.commit()
+            if isinstance(exc, PostProcessInterrupted):
+                return True
             raise
 
     def _run_next_post_script_or_complete(
@@ -1172,16 +1194,19 @@ class PostProcessor:
                 conn.commit()
             return True
         except Exception as exc:
+            interrupted = isinstance(exc, (PostProcessRateLimited, PostProcessInterrupted))
             run_time_ms = int((now_utc() - started).total_seconds() * 1000)
             with self.db.connect() as conn:
                 self.db.update_post_process_metadata(
                     conn,
                     metadata_id,
-                    status="interrupted" if isinstance(exc, PostProcessRateLimited) else "failed",
+                    status="interrupted" if interrupted else "failed",
                     error=str(exc),
                     run_time_ms=run_time_ms,
                     raw_token_usage=None,
-                    phase="interrupted" if isinstance(exc, PostProcessRateLimited) else "failed",
+                    phase="interrupted" if interrupted else "failed",
                 )
                 conn.commit()
+            if isinstance(exc, PostProcessInterrupted):
+                return True
             raise
