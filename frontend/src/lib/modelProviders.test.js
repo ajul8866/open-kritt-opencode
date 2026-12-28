@@ -5,6 +5,7 @@ import {
   defaultHarnessForModelProvider,
   defaultModelForModelProvider,
   harnessesForModelProvider,
+  refreshedModelReferences,
   isModelSelectionValid,
   modelCatalogForProvider,
   modelCatalogIsReady,
@@ -288,6 +289,18 @@ describe('model catalog', () => {
       'max',
     ]);
     expect(thinkingEffortForModelChange('xhigh', ['low', 'medium', 'high'])).toBe('medium');
+  });
+});
+
+describe('refreshedModelReferences', () => {
+  const payload = { providers: [{ provider: 'codex', status: 'ready', models: [{ id: 'gpt' }] }] };
+
+  it('keeps the last catalog when one refresh fails', () => {
+    const current = refreshedModelReferences(null, ['codex'], { catalog: payload, error: null });
+    const failed = refreshedModelReferences(current, ['codex', 'claude'], { catalog: null, error: new Error('x') });
+
+    expect(failed).toEqual({ providers: ['codex', 'claude'], catalog: current.catalog });
+    expect(refreshedModelReferences(null, ['codex'], { catalog: null, error: new Error('x') }).catalog).toEqual({});
   });
 });
 

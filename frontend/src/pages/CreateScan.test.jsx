@@ -5,6 +5,7 @@ import { ApiError } from '../api/client.js';
 import {
   AgentSkillSearchInput,
   LocalRepoFilePreflight,
+  parseScanConfiguration,
   ScanLaunchDialog,
   scanLaunchChoiceRequired,
 } from './CreateScan.jsx';
@@ -36,6 +37,14 @@ describe('scan launch choice', () => {
     expect(html).toContain('Start immediately');
     expect(html).toContain('Queue');
     expect(html).toContain('until capacity is available');
+  });
+});
+
+describe('scan configuration JSON', () => {
+  it('accepts only an object, which also carries the selected post-scripts', () => {
+    expect(parseScanConfiguration('{"max_files": 10}')).toEqual({ max_files: 10 });
+    expect(parseScanConfiguration('  ')).toEqual({});
+    for (const value of ['[1]', '5', 'null', '"text"', '{broken']) expect(parseScanConfiguration(value)).toBe(null);
   });
 });
 

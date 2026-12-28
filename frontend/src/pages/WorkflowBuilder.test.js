@@ -189,6 +189,26 @@ describe('insertWorkflowDepthBefore', () => {
     expect(next.levels[3].steps[0].content).toBe('Compare {{multi_output_depth_0}} with {{multi_output_depth_2}}.');
   });
 
+  it('clears bind routing when the new depth separates two bound depths', () => {
+    const source = linearBuilder();
+    const step = (id, boundSourceStepId = null) => ({ id, name: id, content: '', boundSourceStepId });
+    source.levels[1] = { ...source.levels[1], steps: [step('a'), step('b')] };
+    source.levels[2] = {
+      ...source.levels[2],
+      consumesAll: false,
+      bindPrevious: true,
+      steps: [step('c', 'a'), step('d', 'b')],
+    };
+
+    const separated = insertWorkflowDepthBefore(source, 2, 'inserted').levels[3];
+    const moved = insertWorkflowDepthBefore(source, 1, 'inserted').levels[3];
+
+    expect(separated.bindPrevious).toBe(false);
+    expect(separated.steps.map((item) => item.boundSourceStepId)).toEqual([null, null]);
+    expect(moved.bindPrevious).toBe(true);
+    expect(moved.steps.map((item) => item.boundSourceStepId)).toEqual(['a', 'b']);
+  });
+
   it('rejects a depth that does not exist', () => {
     expect(() => insertWorkflowDepthBefore(linearBuilder(), 5, 'inserted')).toThrow(
       'Choose an existing workflow depth.'

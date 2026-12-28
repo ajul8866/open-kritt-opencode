@@ -3,7 +3,7 @@ import ModelConfiguration, {
   modelConfigurationForCatalog,
   modelConfigurationIsValid,
 } from './ModelConfiguration.jsx';
-import { thinkingEffortsForModel } from '../lib/modelProviders.js';
+import { thinkingEffortForModelChange, thinkingEffortsForModel } from '../lib/modelProviders.js';
 import {
   enableModelOverrides,
   modelOverridesDraft,
@@ -26,6 +26,19 @@ export function postProcessingModelConfiguration(value = {}) {
     harness: override ? (value.post_processing_harness ?? value.postProcessingHarness ?? value.harness) : value.harness,
     thinking_effort:
       value.post_processing_thinking_effort ?? value.postProcessingThinkingEffort ?? value.thinking_effort,
+  };
+}
+
+// Post-processing keeps its own effort while it follows the scan model, so that
+// effort must be checked again whenever the model it applies to changes.
+export function withSupportedPostProcessingEffort(value, catalog) {
+  const { model_provider, model, harness, thinking_effort } = postProcessingModelConfiguration(value);
+  return {
+    ...value,
+    post_processing_thinking_effort: thinkingEffortForModelChange(
+      thinking_effort,
+      thinkingEffortsForModel(catalog, model_provider, model, THINKING_EFFORTS, harness)
+    ),
   };
 }
 
@@ -154,7 +167,9 @@ export default function WorkflowModelConfiguration({
         )}
         <ModelConfiguration
           value={value}
-          onChange={(configuration) => onChange({ ...value, ...configuration })}
+          onChange={(configuration) =>
+            onChange(withSupportedPostProcessingEffort({ ...value, ...configuration }, catalog))
+          }
           providers={providers}
           catalog={catalog}
           catalogError={catalogError}
@@ -184,13 +199,18 @@ export default function WorkflowModelConfiguration({
             aria-pressed={!postProcessingModelOverride}
             disabled={disabled}
             onClick={() =>
-              onChange({
-                ...value,
-                post_processing_model_override: false,
-                post_processing_model: value.model,
-                post_processing_model_provider: value.model_provider,
-                post_processing_harness: value.harness,
-              })
+              onChange(
+                withSupportedPostProcessingEffort(
+                  {
+                    ...value,
+                    post_processing_model_override: false,
+                    post_processing_model: value.model,
+                    post_processing_model_provider: value.model_provider,
+                    post_processing_harness: value.harness,
+                  },
+                  catalog
+                )
+              )
             }
             style={modeButtonStyle(!postProcessingModelOverride, disabled)}
           >

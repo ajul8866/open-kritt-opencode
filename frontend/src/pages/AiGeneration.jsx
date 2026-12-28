@@ -8,7 +8,12 @@ import ModelConfiguration, {
 import { Spinner } from '../components/ui.jsx';
 import ResourceNotice from '../components/ResourceNotice.jsx';
 import { usePageChrome } from '../context/ui.jsx';
-import { configuredModelCatalog, configuredModelProviders, modelCatalogIsReady } from '../lib/modelProviders.js';
+import {
+  configuredModelCatalog,
+  configuredModelProviders,
+  modelCatalogIsReady,
+  refreshedModelReferences,
+} from '../lib/modelProviders.js';
 import {
   GENERATION_POLL_FAILURE_LIMIT,
   generationIsRunning,
@@ -96,11 +101,13 @@ export default function AiGeneration({ kind }) {
         .then(([providerPayload, catalogResult]) => {
           if (!active) return;
           const providers = configuredModelProviders(providerPayload);
-          const catalog = configuredModelCatalog(catalogResult.catalog);
+          const firstLoad = !hasLoaded;
           hasLoaded = true;
           setLoadError(null);
           setCatalogError(catalogResult.error);
-          setReferenceData({ providers, catalog });
+          setReferenceData((current) => refreshedModelReferences(current, providers, catalogResult));
+          if (catalogResult.error && !firstLoad) return;
+          const catalog = configuredModelCatalog(catalogResult.catalog);
           setModelConfiguration((current) => modelConfigurationForCatalog(current, providers, catalog));
         })
         .catch((error) => {

@@ -62,6 +62,17 @@ export function scanLaunchChoiceRequired(error) {
   );
 }
 
+// The scan stores the selected post-scripts and skills inside this object, so
+// anything else would lose part of the selection.
+export function parseScanConfiguration(value) {
+  try {
+    const configuration = typeof value === 'string' ? (value.trim() ? JSON.parse(value) : {}) : value;
+    return configuration && typeof configuration === 'object' && !Array.isArray(configuration) ? configuration : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function CreateScan() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -449,8 +460,10 @@ export default function CreateScan() {
           : { kind: 'local', repo_full: dep.repo_full, commit_sha: null }
       );
 
+  const scanConfiguration = parseScanConfiguration(form.configuration);
   const canCreate =
     hasConfiguredProvider &&
+    scanConfiguration !== null &&
     modelConfigurationValid &&
     !!form.workflowId &&
     selectedPostScriptIds.length > 0 &&
@@ -504,17 +517,11 @@ export default function CreateScan() {
 
   const create = () => {
     if (!canCreate) return;
-    let configuration = form.configuration;
-    if (typeof form.configuration === 'string') {
-      try {
-        configuration = form.configuration.trim() ? JSON.parse(form.configuration) : {};
-      } catch {
-        configuration = form.configuration;
-      }
-    }
-    if (configuration && typeof configuration === 'object' && !Array.isArray(configuration)) {
-      configuration = { ...configuration, post_script_ids: selectedPostScriptIds, agent_skill_ids: form.agentSkillIds };
-    }
+    const configuration = {
+      ...scanConfiguration,
+      post_script_ids: selectedPostScriptIds,
+      agent_skill_ids: form.agentSkillIds,
+    };
     const payload = {
       workflowId: form.workflowId,
       postScriptId: selectedPostScriptIds[0],
@@ -566,13 +573,15 @@ export default function CreateScan() {
               : 'Select a local repository'
             : !dependenciesValid
               ? 'Fix dependency rows'
-              : !jobLimitValid
-                ? 'Fix maximum model jobs'
-                : missingExtra.length
-                  ? `Fill ${missingExtra.length} required extra`
-                  : !combinedRanker.trim()
-                    ? 'Add severity ranking rules'
-                    : 'Create scan';
+              : scanConfiguration === null
+                ? 'Fix configuration JSON'
+                : !jobLimitValid
+                  ? 'Fix maximum model jobs'
+                  : missingExtra.length
+                    ? `Fill ${missingExtra.length} required extra`
+                    : !combinedRanker.trim()
+                      ? 'Add severity ranking rules'
+                      : 'Create scan';
 
   const togglePostScript = (id) => {
     setDirty(true);
@@ -929,6 +938,9 @@ export default function CreateScan() {
             <textarea
               value={form.configuration}
               onChange={(e) => set({ configuration: e.target.value })}
+              aria-label="Configuration JSON"
+              aria-invalid={scanConfiguration === null}
+              aria-describedby={scanConfiguration === null ? 'scan-configuration-error' : undefined}
               spellCheck={false}
               className="mono"
               style={{
@@ -945,6 +957,15 @@ export default function CreateScan() {
                 resize: 'vertical',
               }}
             />
+            {scanConfiguration === null && (
+              <div
+                id="scan-configuration-error"
+                role="alert"
+                style={{ marginTop: 6, color: 'var(--fail)', fontSize: 12.5 }}
+              >
+                Configuration must be a JSON object, for example {'{ "max_files": 4000 }'}.
+              </div>
+            )}
             <div style={{ marginTop: 12, maxWidth: 280 }}>
               <Field label="maximum model jobs · optional">
                 <Input

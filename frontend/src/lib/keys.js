@@ -33,7 +33,7 @@ export const RESERVED_POST_SCRIPT_KEYS = [...BUILTIN_KEYS, EXTRA_KEY, ...REQUIRE
 export const POST_SCRIPT_MARKDOWN_OUTPUT_KEYS = ['_reserved_report', '_reserved_poc'];
 export const POST_SCRIPT_CHIP_PREFIX = '_chip_';
 
-export const FIELD_TYPES = ['string', 'number', 'boolean', 'array'];
+export const FIELD_TYPES = ['string', 'number', 'boolean', 'array', 'object'];
 
 // The collapsed array key a step gets when it batch-consumes a whole previous depth.
 export const multiOutputDepthKey = (depth) => `multi_output_depth_${depth}`;

@@ -105,6 +105,13 @@ export function configuredModelCatalog(payload) {
   return catalog;
 }
 
+// Combine a refresh with what is already on screen. A failed catalog request must
+// not look like an empty catalog, because that would clear the selected model.
+export function refreshedModelReferences(current, providers, { catalog, error }) {
+  if (error && current) return { ...current, providers };
+  return { providers, catalog: configuredModelCatalog(catalog) };
+}
+
 export function modelCatalogForProvider(catalog, provider) {
   return catalog?.[normalizedProviderId(provider)] || null;
 }

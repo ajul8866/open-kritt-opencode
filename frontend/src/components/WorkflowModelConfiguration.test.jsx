@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 
 import { configuredModelCatalog } from '../lib/modelProviders.js';
+import ModelConfiguration from './ModelConfiguration.jsx';
 import WorkflowModelConfiguration, {
   workflowModelConfigurationForCatalog,
   workflowModelConfigurationIsValid,
@@ -107,5 +108,30 @@ describe('WorkflowModelConfiguration', () => {
     expect(html).toContain('DEPTH 0');
     expect(html).toContain('DEPTH 1');
     expect(html).toContain('2 steps');
+  });
+
+  it('replaces a post-processing effort that the newly chosen scan model does not support', () => {
+    const value = {
+      ...configured,
+      model_overrides: {},
+      post_processing_model_override: false,
+      post_processing_thinking_effort: 'high',
+    };
+    const changes = [];
+    const elements = (node) =>
+      Array.isArray(node) ? node.flatMap(elements) : node?.props ? [node, ...elements(node.props.children)] : [];
+    const picker = elements(
+      WorkflowModelConfiguration({ value, onChange: (next) => changes.push(next), depths: [], providers, catalog })
+    ).find((element) => element.type === ModelConfiguration);
+
+    picker.props.onChange({
+      model: 'claude-sonnet',
+      model_provider: 'claude',
+      harness: 'claude-code',
+      thinking_effort: 'medium',
+    });
+
+    expect(changes[0].post_processing_thinking_effort).toBe('medium');
+    expect(workflowModelConfigurationIsValid(changes[0], [], providers, catalog)).toBe(true);
   });
 });

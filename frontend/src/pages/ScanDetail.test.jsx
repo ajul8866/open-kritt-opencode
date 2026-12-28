@@ -13,6 +13,7 @@ import {
   runSettingsDraft,
   runSettingsPayload,
   scanActions,
+  scanDetailView,
   scanFindingExportAvailability,
   supplementalFindingRunSummary,
   supplementalPostScriptAvailability,
@@ -248,6 +249,21 @@ describe('scan model references', () => {
         async () => ({ providers: [] })
       )
     ).rejects.toThrow('providers unavailable');
+  });
+});
+
+describe('scan detail loading', () => {
+  it('keeps the loaded scan mounted while an action reloads it', () => {
+    const scan = { id: '7' };
+
+    expect(scanDetailView({ scan, loading: true, error: null }, '7')).toBe('ready');
+    expect(scanDetailView({ scan, loading: false, error: new Error('reload failed') }, '7')).toBe('ready');
+  });
+
+  it('never shows another scan while a new one loads', () => {
+    expect(scanDetailView({ scan: { id: '7' }, loading: true, error: null }, '8')).toBe('loading');
+    expect(scanDetailView({ scan: null, loading: true, error: null }, '8')).toBe('loading');
+    expect(scanDetailView({ scan: null, loading: false, error: new Error('missing') }, '8')).toBe('error');
   });
 });
 

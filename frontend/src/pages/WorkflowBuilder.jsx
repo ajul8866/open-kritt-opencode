@@ -308,6 +308,8 @@ export function insertWorkflowDepthBefore(builder, depth, newStepId) {
     steps: [{ id: newStepId, name: 'New step', content: '', boundSourceStepId: null }],
   });
   next.levels.sort((left, right) => left.depth - right.depth);
+  // The new single-step depth separates a bound depth from its sources.
+  clearInvalidWorkflowBindings(next.levels);
   next.selStepId = newStepId;
   return next;
 }

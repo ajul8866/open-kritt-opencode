@@ -123,6 +123,14 @@ export async function loadModelReferences(fetchProviders, fetchCatalog) {
   };
 }
 
+// Only the first load of a scan replaces the page. A reload after Pause, Resume,
+// or Stop keeps it mounted, so an open Run config form keeps its unsaved edits.
+export function scanDetailView({ scan, loading, error }, id) {
+  if (scan && String(scan.id) === String(id)) return 'ready';
+  if (loading) return 'loading';
+  return error ? 'error' : 'empty';
+}
+
 export default function ScanDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -291,19 +299,20 @@ export default function ScanDetail() {
     [scan?.repoDisplay]
   );
 
-  if (loading)
+  const view = scanDetailView({ scan, loading, error }, id);
+  if (view === 'loading')
     return (
       <div style={{ padding: 26 }}>
         <Spinner />
       </div>
     );
-  if (error)
+  if (view === 'error')
     return (
       <div style={{ padding: 26 }}>
         <ErrorState error={error} onRetry={reload} />
       </div>
     );
-  if (!scan) return null;
+  if (view === 'empty') return null;
 
   const list = vulns || [];
   const extraEntries = scan.extra && typeof scan.extra === 'object' ? Object.entries(scan.extra) : [];
