@@ -81,6 +81,54 @@ def write_claude_credentials(
     )
 
 
+def queue_step(step_id, depth, *, last=False, **fields):
+    return {
+        "id": step_id,
+        "depth": depth,
+        "name": f"step-{step_id}",
+        "is_last_step": last,
+        **fields,
+    }
+
+
+def queue_lines(queue):
+    return [
+        (int(job["stepId"]), job["prevId"], job["repeatRun"])
+        for job in queue["pending"]
+    ]
+
+
+class FakeScanConnection:
+    """Answers the few statements used to change one scan's status."""
+
+    def __init__(self, status, supplemental=0):
+        self.status = status
+        self.supplemental = supplemental
+        self.locked = False
+        self.update_sql = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def commit(self):
+        pass
+
+    def execute(self, sql, params=None):
+        if sql.lstrip().startswith("UPDATE"):
+            self.update_sql = sql
+            self.status = params["status"]
+            row = {"id": 7, "status": self.status}
+        elif "supplemental_post_script_targets" in sql:
+            row = {"count": self.supplemental}
+        else:
+            self.locked = "FOR UPDATE" in sql
+            row = {"id": 7, "status": self.status}
+        return type("Result", (), {"fetchone": lambda _self: row})()
+
+
 class ExecutorViewSummaryTests(unittest.TestCase):
     def setUp(self):
         runtime_config = patch.object(server, "read_runtime_config", return_value={})
@@ -132,6 +180,100 @@ class ExecutorViewSummaryTests(unittest.TestCase):
         self.assertEqual(
             server.scan_model_configuration(scan, 0)["model"], "gpt-5-codex"
         )
+
+    def test_queue_repeats_each_depth_and_waits_for_the_previous_one(self):
+        scan = {"configuration": {"repeat_runs": 2}, "model": "m", "harness": "codex"}
+        steps = [queue_step(1, 0), queue_step(2, 1, last=True)]
+        first = server.line_key(1, 0, None, 1)
+        second = server.line_key(1, 0, None, 2)
+        rows = {first: [{"id": 10}], second: [{"id": 11}]}
+
+        started = server.build_queue(scan, steps, {first}, {first}, rows)
+        self.assertEqual(queue_lines(started), [(1, 0, 2)])
+        self.assertEqual(started["expected_by_step"][1], {first, second})
+        self.assertEqual(started["expected_by_step"][2], set())
+
+        done = {first, second}
+        finished = server.build_queue(scan, steps, done, done, rows)
+        self.assertEqual(queue_lines(finished), [(2, 10, 1), (2, 11, 1)])
+        self.assertEqual(len(finished["expected_by_step"][2]), 4)
+
+    def test_queue_batches_a_whole_depth_only_after_it_completed(self):
+        scan = {"configuration": {}, "model": "m", "harness": "codex"}
+        steps = [
+            queue_step(1, 0),
+            queue_step(2, 0),
+            queue_step(3, 1, consume_all_previous=True, last=True),
+        ]
+        first = server.line_key(1, 0, None, 1)
+        second = server.line_key(2, 0, None, 1)
+        rows = {first: [{"id": 10}, {"id": 11}], second: [{"id": 12}]}
+
+        partial = server.build_queue(scan, steps, {first}, {first, second}, rows)
+        self.assertEqual(queue_lines(partial), [])
+        self.assertEqual(partial["expected_by_step"][3], set())
+
+        done = {first, second}
+        complete = server.build_queue(scan, steps, done, done, rows)
+        self.assertEqual(queue_lines(complete), [(3, 0, 1)])
+
+        empty = server.build_queue(scan, steps, done, done, {})
+        self.assertEqual(queue_lines(empty), [])
+
+    def test_queue_follows_bound_routes_and_workflow_step_order(self):
+        scan = {"configuration": {}, "model": "m", "harness": "codex"}
+        steps = [
+            queue_step(2, 0),
+            queue_step(1, 0),
+            queue_step(4, 1, bound_source_step_id=2, last=True),
+            queue_step(3, 1, bound_source_step_id=1, last=True),
+        ]
+        first = server.line_key(1, 0, None, 1)
+        second = server.line_key(2, 0, None, 1)
+        rows = {first: [{"id": 10}], second: [{"id": 20}]}
+
+        waiting = server.build_queue(scan, steps, set(), set(), {})
+        self.assertEqual(queue_lines(waiting), [(2, 0, 1), (1, 0, 1)])
+        done = {first, second}
+        routed = server.build_queue(scan, steps, done, done, rows)
+        self.assertEqual(queue_lines(routed), [(4, 20, 1), (3, 10, 1)])
+
+    def test_resume_waits_for_admission_and_clears_the_previous_reason(self):
+        for status in ("paused", "stopped", "failed"):
+            connection = FakeScanConnection(status)
+            with patch.object(server.psycopg, "connect", return_value=connection):
+                row, error = server.update_scan_status("7", "resume")
+
+            self.assertIsNone(error)
+            self.assertEqual(row["status"], "pending")
+            self.assertIn("last_resumed_at", connection.update_sql)
+            self.assertTrue(connection.locked)
+
+    def test_status_actions_reject_transitions_the_backend_rejects(self):
+        for status, action in (
+            ("completed", "resume"),
+            ("running", "resume"),
+            ("rate_limited", "resume"),
+            ("completed", "pause"),
+            ("stopped", "pause"),
+            ("queued", "pause"),
+        ):
+            connection = FakeScanConnection(status)
+            with patch.object(server.psycopg, "connect", return_value=connection):
+                row, error = server.update_scan_status("7", action)
+
+            self.assertIsNone(row, (status, action))
+            self.assertIn(status, error)
+            self.assertIsNone(connection.update_sql)
+
+    def test_resume_waits_for_supplemental_post_script_work(self):
+        connection = FakeScanConnection("paused", supplemental=2)
+        with patch.object(server.psycopg, "connect", return_value=connection):
+            row, error = server.update_scan_status("7", "resume")
+
+        self.assertIsNone(row)
+        self.assertIn("supplemental", error)
+        self.assertIsNone(connection.update_sql)
 
     def test_public_bind_requires_auth_even_for_a_loopback_host_header(self):
         self.assertTrue(server.bind_address_is_loopback("localhost"))

@@ -239,7 +239,13 @@ CLAUDE_USAGE_CACHE = {}
 OPENROUTER_KEY_CACHE = {"expires_at": 0.0, "credential": None, "data": None}
 XAI_KEY_CACHE = {"expires_at": 0.0, "credential": None, "data": None}
 ACCOUNT_OVERVIEW_CACHE = {"expires_at": 0.0, "data": None}
-SCAN_STATUS_ACTIONS = {"pause": "paused", "resume": "running", "start": "running"}
+# Mirrors USER_STATUS_TRANSITIONS in backend/src/routes/scans.js. A resumed scan
+# waits as "pending" so the engine admits it within the concurrent scan limit.
+SCAN_STATUS_ACTIONS = {"pause": "paused", "resume": "pending", "start": "pending"}
+SCAN_STATUS_TRANSITIONS = {
+    "paused": {"prewarming_cache", "running", "post_processing"},
+    "pending": {"paused", "stopped", "failed"},
+}
 CYBER_RISK_FLAG_TEXT = (
     "This content was flagged for possible cybersecurity risk. If this seems wrong, try rephrasing your request. "
     "To get authorized for security work, join the Trusted Access for Cyber program"
@@ -720,12 +726,32 @@ def update_scan_status(scan_id, action):
         return None, "invalid scan id"
 
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+        current = conn.execute(
+            "SELECT id, status FROM public.scans WHERE id = %s FOR UPDATE",
+            (numeric_id,),
+        ).fetchone()
+        if not current:
+            return None, "scan not found"
+        if current["status"] not in SCAN_STATUS_TRANSITIONS[target]:
+            return None, f"cannot {action} a {current['status']} scan"
+        if target == "pending":
+            open_work = conn.execute(
+                """
+                SELECT count(*) AS count
+                FROM workflows.supplemental_post_script_targets
+                WHERE scan_id = %s AND status IN ('pending', 'running')
+                """,
+                (numeric_id,),
+            ).fetchone()
+            if open_work["count"]:
+                return None, "cannot resume while supplemental post-script work is open"
         row = conn.execute(
             """
             UPDATE public.scans
             SET status = %(status)s,
                 updated_at = now(),
-                reasoning = CASE WHEN %(status)s = 'running' THEN NULL ELSE reasoning END
+                reasoning = CASE WHEN %(status)s = 'pending' THEN NULL ELSE reasoning END,
+                last_resumed_at = CASE WHEN %(status)s = 'pending' THEN now() ELSE last_resumed_at END
             WHERE id = %(scan_id)s
             RETURNING id, repo_full, status, model, model_provider, thinking_effort, updated_at
             """,
@@ -3628,44 +3654,67 @@ def summarize_post_attempts(post_metadata):
 
 
 def build_queue(scan, steps, completed_keys, claimed_keys, results_by_line):
-    depths = sorted({step["depth"] for step in steps})
-    by_depth = {
-        depth: sorted(
-            [step for step in steps if step["depth"] == depth],
-            key=lambda item: item["id"],
-        )
-        for depth in depths
-    }
-    states = [
-        {"prev_id": 0, "prev_table": None, "repeat_run": run}
-        for run in range(1, repeat_runs(scan) + 1)
-    ]
+    """Mirror build_pending_jobs in engine/open_kritt_engine/queue.py.
+
+    Every depth repeats each task, a repeat starts only after the previous one
+    completed, and a batching depth waits for the whole previous depth.
+    """
+
+    runs = repeat_runs(scan)
+    order = {step["id"]: index for index, step in enumerate(steps)}
+    states = [{"prev_id": 0, "prev_table": None, "source_step_id": None}]
+    previous_complete = True
     expected_by_step = defaultdict(set)
     pending = []
 
-    for depth in depths:
+    for depth in sorted({step["depth"] for step in steps}):
+        depth_steps = [step for step in steps if step["depth"] == depth]
+        depth_complete = previous_complete
         next_states = []
-        for state in states:
-            for step in by_depth[depth]:
-                key = state_key(step["id"], state)
-                expected_by_step[step["id"]].add(key)
-                if key not in completed_keys:
-                    if key not in claimed_keys:
-                        pending.append(job_from_state(step, state, scan))
+        if depth > 0 and all(step.get("consume_all_previous") for step in depth_steps):
+            batch = {"prev_id": 0, "prev_table": None, "source_step_id": None}
+            input_states = [batch] if previous_complete and states else []
+        else:
+            input_states = states
+
+        for step in depth_steps:
+            source_id = step.get("bound_source_step_id")
+            for state in input_states:
+                if source_id is not None and state["source_step_id"] != source_id:
+                    continue
+                repeats = [{**state, "repeat_run": run} for run in range(1, runs + 1)]
+                keys = [state_key(step["id"], repeat) for repeat in repeats]
+                expected_by_step[step["id"]].update(keys)
+                waiting = next(
+                    (i for i, key in enumerate(keys) if key not in completed_keys), None
+                )
+                if waiting is not None:
+                    depth_complete = False
+                    if keys[waiting] not in claimed_keys:
+                        pending.append(job_from_state(step, repeats[waiting], scan))
                     continue
                 if step["is_last_step"]:
                     continue
-                for row in results_by_line.get(key, []):
-                    next_states.append(
-                        {
-                            "prev_id": row["id"],
-                            "prev_table": STEP_RESULTS_TABLE,
-                            "repeat_run": state["repeat_run"],
-                        }
-                    )
+                next_states.extend(
+                    {
+                        "prev_id": row["id"],
+                        "prev_table": STEP_RESULTS_TABLE,
+                        "source_step_id": step["id"],
+                    }
+                    for key in keys
+                    for row in results_by_line.get(key, [])
+                )
         states = next_states
+        previous_complete = depth_complete
 
-    pending.sort(key=lambda job: (-job["depth"], job["repeatRun"], int(job["stepId"])))
+    pending.sort(
+        key=lambda job: (
+            -job["depth"],
+            job["repeatRun"],
+            order[int(job["stepId"])],
+            job["prevId"],
+        )
+    )
     return {"expected_by_step": expected_by_step, "pending": pending}
 
 
@@ -4473,7 +4522,7 @@ function detail(entry) {
 }
 
 function scanActionButton(scan) {
-  if (scan.status === 'prewarming_cache' || scan.status === 'running' || scan.status === 'post_processing' || scan.status === 'pending') {
+  if (scan.status === 'prewarming_cache' || scan.status === 'running' || scan.status === 'post_processing') {
     return `<button class="pause-action" onclick="scanAction('${esc(scan.id)}','pause', this)">Pause</button>`;
   }
   if (scan.status === 'paused' || scan.status === 'failed' || scan.status === 'stopped') {
