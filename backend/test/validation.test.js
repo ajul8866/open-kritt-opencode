@@ -750,3 +750,21 @@ test('validateScan enforces model provider and harness compatibility after norma
     );
   }
 });
+
+test('validateWorkflow rejects a distant depth without listing every missing one', () => {
+  for (const depth of [400_000, Number.MAX_SAFE_INTEGER, '1e999']) {
+    const workflow = workflowWithTerminal({ summary: 'string' });
+    workflow.levels.push({ ...structuredClone(workflow.levels[0]), depth });
+    const started = performance.now();
+
+    assert.throws(
+      () => validateWorkflow(workflow),
+      (error) => {
+        const missing = error.errors.filter((item) => /^Depth \d+ is missing/.test(item.message));
+        assert.ok(missing.length >= 1 && missing.length <= 20, `${missing.length} messages`);
+        return true;
+      }
+    );
+    assert.ok(performance.now() - started < 1_000);
+  }
+});

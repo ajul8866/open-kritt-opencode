@@ -343,6 +343,8 @@ const VULNS = [
 ];
 
 // ---- scans ------------------------------------------------------------------
+// Demo repositories must never start real, billed agent runs. Use only statuses
+// the engine does not claim, and seed findings as fully post-processed.
 const SCANS = [
   {
     repo: 'vercel/next.js',
@@ -361,7 +363,7 @@ const SCANS = [
     model: 'claude-opus-4',
     harness: 'claude-code',
     commit: '7b1e004',
-    status: 'running',
+    status: 'paused',
     postScript: 'cvss-grader',
     vulnSlice: null,
     insertedAt: ago(12 * MIN),
@@ -372,7 +374,7 @@ const SCANS = [
     model: 'gpt-5-codex',
     harness: 'codex',
     commit: 'c90fd12',
-    status: 'pending',
+    status: 'paused',
     postScript: 'cvss-grader',
     vulnSlice: null,
     insertedAt: ago(1 * MIN),
@@ -537,17 +539,30 @@ async function main() {
       let rank = 1;
       for (const vuln of slice) {
         const { post, ...answer } = vuln;
-        await prisma.vulnerability.create({
+        const finding = await prisma.vulnerability.create({
           data: {
             scanId: scan.id,
             workflowId: wf.id,
             scanMetadataId: 0n,
             prevId: 0n,
-            rank: rank++,
+            rank,
             jsonAnswer: answer,
             postScriptAnswer: post,
+            dedupeIsCanonical: true,
+            bountyRank: rank,
+            bountyRankTotalIssues: slice.length,
           },
         });
+        await prisma.vulnerabilityEnrichment.create({
+          data: {
+            scanId: scan.id,
+            vulnerabilityId: finding.id,
+            postScriptId: ps.id,
+            postScriptName: ps.name,
+            result: post,
+          },
+        });
+        rank += 1;
       }
     }
   }

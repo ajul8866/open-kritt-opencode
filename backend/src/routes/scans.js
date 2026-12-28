@@ -10,6 +10,7 @@ import {
   validateModelOverrides,
   validateProspectiveScanRuntimeSettings,
   ValidationError,
+  databaseIdParam,
 } from '../lib/validation.js';
 import { assembleScans, assembleScan } from '../lib/repo.js';
 import { repoDisplayName, serializeSupplementalPostScriptRun, serializeVulnerability } from '../lib/serialize.js';
@@ -739,7 +740,7 @@ router.get('/', async (req, res, next) => {
 // GET /api/scans/:id
 router.get('/:id', async (req, res, next) => {
   try {
-    const scan = await prisma.scan.findUnique({ where: { id: BigInt(req.params.id) } });
+    const scan = await prisma.scan.findUnique({ where: { id: databaseIdParam(req.params.id) } });
     if (!scan) return res.status(404).json({ error: 'Scan not found.' });
     res.json(await assembleScan(scan));
   } catch (e) {
@@ -750,7 +751,7 @@ router.get('/:id', async (req, res, next) => {
 // GET /api/scans/:id/vulnerabilities — ranked findings for a scan.
 router.get('/:id/vulnerabilities', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const scan = await prisma.scan.findUnique({ where: { id } });
     if (!scan) return res.status(404).json({ error: 'Scan not found.' });
     const includeDuplicates = req.query.includeDuplicates === '1' || req.query.includeDuplicates === 'true';
@@ -763,7 +764,7 @@ router.get('/:id/vulnerabilities', async (req, res, next) => {
 // GET /api/scans/:id/supplemental-post-script-runs — durable history and progress.
 router.get('/:id/supplemental-post-script-runs', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const scan = await prisma.scan.findUnique({ where: { id }, select: { id: true } });
     if (!scan) return res.status(404).json({ error: 'Scan not found.' });
     res.json(await listSupplementalPostScriptRuns(prisma, id));
@@ -775,7 +776,7 @@ router.get('/:id/supplemental-post-script-runs', async (req, res, next) => {
 // POST /api/scans/:id/supplemental-post-script-runs — queue one script for selected findings.
 router.post('/:id/supplemental-post-script-runs', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const result = await prisma.$transaction((tx) =>
       createSupplementalPostScriptRun(tx, id, req.body || {}, {
         assertAvailable: transactionModelAvailabilityChecker(tx),
@@ -797,8 +798,8 @@ router.post('/:id/supplemental-post-script-runs', async (req, res, next) => {
 // POST /api/scans/:id/supplemental-post-script-runs/:runId/retry — requeue only failed findings.
 router.post('/:id/supplemental-post-script-runs/:runId/retry', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
-    const runId = BigInt(req.params.runId);
+    const id = databaseIdParam(req.params.id);
+    const runId = databaseIdParam(req.params.runId);
     const result = await prisma.$transaction((tx) =>
       retrySupplementalPostScriptRun(tx, id, runId, req.body || {}, {
         assertAvailable: transactionModelAvailabilityChecker(tx),
@@ -833,7 +834,7 @@ router.post('/:id/supplemental-post-script-runs/:runId/retry', async (req, res, 
 router.get('/:id/export', async (req, res, next) => {
   try {
     await runFindingExport(async () => {
-      const id = BigInt(req.params.id);
+      const id = databaseIdParam(req.params.id);
       const scan = await prisma.scan.findUnique({
         where: { id },
         select: {
@@ -1136,7 +1137,7 @@ router.post('/', async (req, res, next) => {
 // PATCH /api/scans/:id — update status and/or runtime settings.
 router.patch('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const body = req.body || {};
     const result = await prisma.$transaction((tx) => patchScanIfPresent(tx, id, body));
     if (result.kind === 'not-found') return res.status(404).json({ error: 'Scan not found.' });
@@ -1154,7 +1155,7 @@ router.patch('/:id', async (req, res, next) => {
 // DELETE /api/scans/:id
 router.delete('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const result = await prisma.$transaction((tx) => deleteScanIfSafe(tx, id));
     if (result.kind === 'not-found') return res.status(404).json({ error: 'Scan not found.' });
     if (result.kind === 'not-terminal') {

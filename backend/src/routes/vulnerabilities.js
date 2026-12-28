@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { prisma } from '../db.js';
 import { serializeVulnerability } from '../lib/serialize.js';
+import { databaseIdParam } from '../lib/validation.js';
 
 const router = Router();
 
 // GET /api/vulnerabilities/:id — a single finding with its post-script output.
 router.get('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const v = await prisma.vulnerability.findUnique({ where: { id } });
     if (!v) return res.status(404).json({ error: 'Vulnerability not found.' });
     const [enrichments, duplicates] = await Promise.all([
@@ -33,7 +34,7 @@ router.get('/:id', async (req, res, next) => {
 // interesting: 1 (interesting), 0 (not interesting), or null (unmarked).
 router.patch('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const existing = await prisma.vulnerability.findUnique({ where: { id }, select: { id: true } });
     if (!existing) return res.status(404).json({ error: 'Vulnerability not found.' });
 

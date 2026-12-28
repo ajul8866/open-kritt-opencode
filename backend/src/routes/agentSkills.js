@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../db.js';
-import { validateAgentSkill } from '../lib/validation.js';
+import { databaseIdParam, validateAgentSkill } from '../lib/validation.js';
 import { serializeAgentSkill } from '../lib/serialize.js';
 import { configuredAgentSkillIds } from '../lib/repo.js';
 import { lockAgentSkillForMutation } from '../lib/agentSkillLocks.js';
@@ -37,7 +37,7 @@ router.get('/', async (req, res, next) => {
 // GET /api/agent-skills/:id
 router.get('/:id', async (req, res, next) => {
   try {
-    const skill = await prisma.agentSkill.findUnique({ where: { id: BigInt(req.params.id) } });
+    const skill = await prisma.agentSkill.findUnique({ where: { id: databaseIdParam(req.params.id) } });
     if (!skill) return res.status(404).json({ error: 'Agent skill not found.' });
     res.json(serializeAgentSkill(skill));
   } catch (e) {
@@ -59,7 +59,7 @@ router.post('/', async (req, res, next) => {
 // PUT /api/agent-skills/:id
 router.put('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const valid = validateAgentSkill(req.body);
     const result = await prisma.$transaction(async (tx) => {
       const state = await agentSkillMutationState(tx, id);
@@ -82,7 +82,7 @@ router.put('/:id', async (req, res, next) => {
 // DELETE /api/agent-skills/:id
 router.delete('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const result = await prisma.$transaction(async (tx) => {
       const state = await agentSkillMutationState(tx, id);
       if (state.kind !== 'available') return state;

@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { prisma } from '../db.js';
 import { assertModelSelectionAvailable } from '../lib/modelSelection.js';
 import { serializeGeneration } from '../lib/serialize.js';
-import { validateGeneration } from '../lib/validation.js';
+import { databaseIdParam, validateGeneration } from '../lib/validation.js';
 import { readResourceDiagnostics, resourceFailure, resourceWaitingNotice } from '../lib/resourceDiagnostics.js';
 
 export function createGenerationsRouter({
@@ -38,7 +38,7 @@ export function createGenerationsRouter({
   // GET /api/generations/:id - poll engine-owned execution state and a validated draft.
   router.get('/:id', async (req, res, next) => {
     try {
-      const generation = await prismaClient.generation.findUnique({ where: { id: BigInt(req.params.id) } });
+      const generation = await prismaClient.generation.findUnique({ where: { id: databaseIdParam(req.params.id) } });
       if (!generation) return res.status(404).json({ error: 'Generation not found.' });
       const resourceNotice =
         generation.status === 'pending'

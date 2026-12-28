@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, chown, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 export const PROJECT_ENV_FILE_PATH = process.env.OPEN_KRITT_ENV_FILE_PATH || '';
@@ -63,11 +63,24 @@ function updateEnvironmentText(text, updates) {
   return `${updated.join(newline)}${hasTrailingNewline || updated.length ? newline : ''}`;
 }
 
+// The backend container runs as root, while the file belongs to the person who
+// runs ./kritt. A replaced or new file must stay readable for them.
+async function keepOwner(temporaryPath, filePath) {
+  try {
+    const { uid, gid } = await stat(filePath).catch(() => stat(dirname(filePath)));
+    await chown(temporaryPath, uid, gid);
+  } catch (error) {
+    // Only root may give a file away, and some mounts have no owners at all.
+    if (!['EPERM', 'EINVAL', 'ENOSYS', 'ENOTSUP'].includes(error?.code)) throw error;
+  }
+}
+
 async function replaceEnvironmentFile(filePath, content, renameFile = rename) {
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 });
   const temporaryPath = join(dirname(filePath), `.${basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
   await writeFile(temporaryPath, content, { encoding: 'utf8', mode: 0o600 });
   try {
+    await keepOwner(temporaryPath, filePath);
     await renameFile(temporaryPath, filePath);
   } catch (error) {
     // Docker bind-mounted files cannot be atomically replaced on Linux. Keep the

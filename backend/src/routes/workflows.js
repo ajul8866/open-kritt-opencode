@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../db.js';
-import { validateWorkflow } from '../lib/validation.js';
+import { databaseIdParam, validateWorkflow } from '../lib/validation.js';
 import { assembleWorkflows, assembleWorkflow } from '../lib/repo.js';
 import { VULNERABILITIES_TABLE, STEP_RESULTS_TABLE } from '../lib/constants.js';
 import { ensureDefaultWorkflows, isDefaultWorkflowName } from '../lib/defaultWorkflows.js';
@@ -22,7 +22,7 @@ router.get('/', async (req, res, next) => {
 // GET /api/workflows/:id — a single workflow with its full step tree.
 router.get('/:id', async (req, res, next) => {
   try {
-    const workflow = await prisma.workflow.findUnique({ where: { id: BigInt(req.params.id) } });
+    const workflow = await prisma.workflow.findUnique({ where: { id: databaseIdParam(req.params.id) } });
     if (!workflow) return res.status(404).json({ error: 'Workflow not found.' });
     res.json(await assembleWorkflow(workflow));
   } catch (e) {
@@ -122,7 +122,7 @@ router.post('/', async (req, res, next) => {
 // PUT /api/workflows/:id — replace a workflow's steps + metadata.
 router.put('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const existing = await prisma.workflow.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Workflow not found.' });
     const valid = validateWorkflow(req.body);
@@ -141,7 +141,7 @@ router.put('/:id', async (req, res, next) => {
 // DELETE /api/workflows/:id
 router.delete('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const result = await prisma.$transaction((tx) => deleteWorkflowIfUnused(tx, id));
     if (result.kind === 'not-found') return res.status(404).json({ error: 'Workflow not found.' });
     if (result.kind === 'default') return res.status(409).json({ error: 'Default workflows cannot be deleted.' });

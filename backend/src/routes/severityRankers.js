@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../db.js';
 import { ensureDefaultSeverityRankers, isDefaultSeverityRankerName } from '../lib/defaultSeverityRankers.js';
-import { validateSeverityRanker } from '../lib/validation.js';
+import { databaseIdParam, validateSeverityRanker } from '../lib/validation.js';
 import { serializeSeverityRanker } from '../lib/serialize.js';
 
 const router = Router();
@@ -22,7 +22,7 @@ router.get('/', async (req, res, next) => {
 // GET /api/severity-rankers/:id
 router.get('/:id', async (req, res, next) => {
   try {
-    const ranker = await prisma.severityRanker.findUnique({ where: { id: BigInt(req.params.id) } });
+    const ranker = await prisma.severityRanker.findUnique({ where: { id: databaseIdParam(req.params.id) } });
     if (!ranker) return res.status(404).json({ error: 'Severity ranker not found.' });
     res.json(serializeSeverityRanker(ranker, { isDefault: isDefaultSeverityRankerName(ranker.name) }));
   } catch (e) {
@@ -44,7 +44,7 @@ router.post('/', async (req, res, next) => {
 // PUT /api/severity-rankers/:id
 router.put('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const existing = await prisma.severityRanker.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Severity ranker not found.' });
     const valid = validateSeverityRanker(req.body);
@@ -60,7 +60,7 @@ router.put('/:id', async (req, res, next) => {
 // ranker never breaks an existing scan — no in-use guard needed.
 router.delete('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const existing = await prisma.severityRanker.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ error: 'Severity ranker not found.' });
     await prisma.severityRanker.delete({ where: { id } });

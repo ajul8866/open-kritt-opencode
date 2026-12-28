@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../db.js';
-import { validatePostScript } from '../lib/validation.js';
+import { databaseIdParam, validatePostScript } from '../lib/validation.js';
 import { serializePostScript } from '../lib/serialize.js';
 import { configuredPostScriptIds } from '../lib/repo.js';
 import { lockPostScriptForMutation } from '../lib/postScriptLocks.js';
@@ -46,7 +46,7 @@ router.get('/', async (req, res, next) => {
 // GET /api/post-scripts/:id
 router.get('/:id', async (req, res, next) => {
   try {
-    const ps = await prisma.postScript.findUnique({ where: { id: BigInt(req.params.id) } });
+    const ps = await prisma.postScript.findUnique({ where: { id: databaseIdParam(req.params.id) } });
     if (!ps) return res.status(404).json({ error: 'Post-script not found.' });
     res.json(serializePostScript(ps));
   } catch (e) {
@@ -75,7 +75,7 @@ router.post('/', async (req, res, next) => {
 // PUT /api/post-scripts/:id
 router.put('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const valid = validatePostScript(req.body);
     const result = await prisma.$transaction(async (tx) => {
       const state = await postScriptMutationState(tx, id);
@@ -106,7 +106,7 @@ router.put('/:id', async (req, res, next) => {
 // DELETE /api/post-scripts/:id
 router.delete('/:id', async (req, res, next) => {
   try {
-    const id = BigInt(req.params.id);
+    const id = databaseIdParam(req.params.id);
     const result = await prisma.$transaction(async (tx) => {
       const state = await postScriptMutationState(tx, id);
       if (state.kind !== 'available') return state;

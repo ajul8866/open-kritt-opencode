@@ -49,6 +49,8 @@ class ValidationError extends Error {
 }
 export { ValidationError };
 
+const MAX_REPORTED_MISSING_DEPTHS = 20;
+
 function modelSelectionValidation(body, fieldPrefix = '') {
   const errors = [];
   const fieldName = (field) => (fieldPrefix ? `${fieldPrefix}.${field}` : field);
@@ -366,8 +368,12 @@ export function validateWorkflow(body) {
   if (depthSet.size !== depths.length) push('levels', 'Each depth may only be defined once.');
   if (!depthSet.has(0)) push('levels', 'A step with depth 0 is required.');
   const maxDepth = Math.max(...depths);
-  for (let d = 0; d <= maxDepth; d++) {
-    if (!depthSet.has(d)) push('levels', `Depth ${d} is missing — depths must be contiguous from 0.`);
+  // A single distant depth must not produce one message per missing number.
+  let missingDepths = 0;
+  for (let d = 0; d <= maxDepth && missingDepths < MAX_REPORTED_MISSING_DEPTHS; d++) {
+    if (depthSet.has(d)) continue;
+    push('levels', `Depth ${d} is missing — depths must be contiguous from 0.`);
+    missingDepths += 1;
   }
   // Depth 0 may have sibling steps too; like any level they share its output
   // format and multi_output flag (enforced structurally by the level model).
@@ -843,6 +849,16 @@ export function validateScanJobLimit(value, field = 'jobLimit') {
 }
 
 const MAX_DATABASE_ID = 9_223_372_036_854_775_807n;
+
+// Parse an ID from a URL. Values outside PostgreSQL's bigint range would
+// otherwise fail inside the query and look like a server error.
+export function databaseIdParam(value) {
+  const id = BigInt(value);
+  if (id < -MAX_DATABASE_ID || id > MAX_DATABASE_ID) {
+    throw Object.assign(new Error('Invalid id.'), { status: 400 });
+  }
+  return id;
+}
 
 function validateDatabaseId(value, field, label, push) {
   if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {

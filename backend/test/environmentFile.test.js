@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chown, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -115,4 +115,22 @@ test('saved apostrophes retain the existing single-quote encoding', async (t) =>
   const text = await readFile(environmentFilePath, 'utf8');
   assert.equal(text, "ENGINE_CLAUDE_HOME='/local/O\\'Brien/.claude'\n");
   assert.equal(parseEnvironmentText(text).ENGINE_CLAUDE_HOME, home);
+});
+
+test('replacing the environment file keeps its owner', { skip: process.getuid?.() !== 0 }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'open-kritt-environment-owner-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const existing = join(directory, 'engine-runtime.env');
+  const created = join(directory, 'created.env');
+  await writeFile(existing, 'KEEP=value\n');
+  await chown(existing, 12345, 23456);
+  await chown(directory, 34567, 45678);
+
+  await updateEnvironmentFile({ ENGINE_CODEX_HOME: '/one' }, { environmentFilePath: existing });
+  await updateEnvironmentFile({ ENGINE_CODEX_HOME: '/one' }, { environmentFilePath: created });
+
+  const replaced = await stat(existing);
+  assert.deepEqual([replaced.uid, replaced.gid, replaced.mode & 0o777], [12345, 23456, 0o600]);
+  const fresh = await stat(created);
+  assert.deepEqual([fresh.uid, fresh.gid, fresh.mode & 0o777], [34567, 45678, 0o600]);
 });

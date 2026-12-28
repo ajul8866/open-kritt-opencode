@@ -121,6 +121,11 @@ export function createApp({ env = process.env } = {}) {
     const uniqueConflict = prismaUniqueConflict(err);
     if (uniqueConflict) return res.status(uniqueConflict.status).json(uniqueConflict.body);
     if (err?.code === 'P2025') return res.status(404).json({ error: 'Not found.' });
+    // Errors raised on purpose carry a client status or 503 and a safe message.
+    const status = err?.status ?? err?.statusCode;
+    if (Number.isInteger(status) && ((status >= 400 && status < 500) || status === 503)) {
+      return res.status(status).json({ error: err.message });
+    }
     (req.log || logger).error({ err }, 'unhandled error');
     res.status(500).json({ error: 'Internal server error.' });
   });
