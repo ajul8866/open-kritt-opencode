@@ -579,12 +579,12 @@ def test_refresher_preserves_existing_catalog_on_provider_failure():
     assert [conn.commits for conn in db.connections] == [1]
 
 
-def test_refresher_never_persists_openrouter_failure_details():
+def test_refresher_never_persists_openrouter_failure_details(tmp_path):
     db = FakeDatabase()
     secret = "openrouter-secret"
     refresher = ModelCatalogRefresher(
         db,
-        env={"OPENROUTER_API_KEY": secret},
+        env={"OPENROUTER_API_KEY": secret, "CODEX_HOME": str(tmp_path)},
         fetch_openrouter=lambda: (_ for _ in ()).throw(RuntimeError(f"upstream rejected {secret}")),
     )
 

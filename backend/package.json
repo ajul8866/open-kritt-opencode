@@ -16,7 +16,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --test"
+    "test": "node --import ./testing/isolateEnvironment.js --test"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

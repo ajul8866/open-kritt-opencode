@@ -152,6 +152,10 @@ the project under the GNU AGPL v3.0. This summary does not replace reading the t
 - **Engine tests are disabled in CI for now.** Several assume a writable `/root` home
   (`~/.codex`, `~/.claude`) and one has an outdated assertion; they fail on CI runners.
   Lint-only for the engine until fixed.
+- **Tests must not reach the running stack.** The containers' environment names the real
+  `.env`, credential store, logins, and database. `backend/testing/isolateEnvironment.js`
+  (loaded by `npm test`) and `engine/tests/conftest.py` replace those paths with temporary
+  ones. To run one backend file, use `npm test -- test/<name>.test.js`, not `node --test`.
 - **Reserved key patterns** in scan/enrichment results are meaningful, not arbitrary:
   `_reserved_report` / `_reserved_poc` (rendered as markdown tabs) and `_chip_*`
   (post-script chips). Don't rename or strip them.
