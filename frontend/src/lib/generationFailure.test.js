@@ -48,6 +48,13 @@ describe('generation failure presentation', () => {
     expect(view.duration).toBe('2m 4s');
   });
 
+  it('labels DeepSeek and OpenCode in failure details', () => {
+    const model = generationFailureViewModel({ id: '1', modelProvider: 'deepseek', harness: 'opencode' });
+
+    expect(model.configuration).toContainEqual({ label: 'Provider', value: 'DeepSeek' });
+    expect(model.configuration).toContainEqual({ label: 'Harness', value: 'OpenCode' });
+  });
+
   it('labels xAI Grok Build configuration in failure details', () => {
     const view = generationFailureViewModel(
       {

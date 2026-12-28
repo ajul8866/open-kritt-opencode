@@ -3,13 +3,20 @@ export const MODEL_CATALOG_STATUSES = ['ready', 'loading', 'unavailable'];
 const SAFE_MODEL_NOTE_URLS = new Set(['https://chatgpt.com/cyber']);
 
 const PROVIDER_HARNESSES = {
-  codex: ['codex'],
-  claude: ['claude-code'],
+  codex: ['codex', 'opencode'],
+  claude: ['claude-code', 'opencode'],
   // Claude Code has first-class OpenRouter support. Codex remains available
   // for advanced installations with a matching Codex provider configuration.
-  openrouter: ['claude-code', 'codex'],
-  xai: ['grok-build'],
-  deepseek: ['codex'],
+  openrouter: ['claude-code', 'codex', 'opencode'],
+  xai: ['grok-build', 'opencode'],
+  deepseek: ['codex', 'opencode'],
+};
+
+export const HARNESS_LABELS = {
+  codex: 'Codex CLI',
+  'claude-code': 'Claude Code',
+  'grok-build': 'Grok Build',
+  opencode: 'OpenCode',
 };
 
 const PROVIDER_DEFAULT_MODELS = {
@@ -32,6 +39,7 @@ const HARNESS_THINKING_EFFORTS = {
   codex: ['default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   'claude-code': ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
   'grok-build': ['low', 'medium', 'high', 'xhigh'],
+  opencode: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 
 function normalizedProviderId(provider) {
@@ -99,7 +107,9 @@ export function configuredModelCatalog(payload) {
           : listedDefault;
     const status = MODEL_CATALOG_STATUSES.includes(entry.status) ? entry.status : 'unavailable';
 
-    catalog[provider] = { input, models, defaultModel, status };
+    const harnesses = Array.isArray(entry.harnesses) ? entry.harnesses.map(normalizedString).filter(Boolean) : null;
+
+    catalog[provider] = { input, models, defaultModel, status, ...(harnesses ? { harnesses } : {}) };
   }
 
   return catalog;
@@ -202,8 +212,13 @@ export function configuredModelProviders(payload) {
   return MODEL_PROVIDER_IDS.filter((provider) => configured.has(provider));
 }
 
-export function harnessesForModelProvider(provider) {
-  return [...(PROVIDER_HARNESSES[normalizedProviderId(provider)] || [])];
+// Pass the catalog to leave out harnesses that cannot sign in with the configured
+// account, such as OpenCode with only a Claude login.
+export function harnessesForModelProvider(provider, catalog = null) {
+  const available = modelCatalogForProvider(catalog, provider)?.harnesses;
+  return (PROVIDER_HARNESSES[normalizedProviderId(provider)] || []).filter(
+    (harness) => !available || available.includes(harness)
+  );
 }
 
 export function defaultHarnessForModelProvider(provider) {

@@ -308,6 +308,7 @@ test('model catalog endpoint returns only configured providers', async () => {
   let requestedCatalogProviders;
   const router = createModelCatalogRouter({
     getConfiguredProviders: () => ['codex', 'openrouter'],
+    getHarnesses: (provider) => (provider === 'codex' ? ['codex', 'opencode'] : ['claude-code']),
     getCatalogs: async (providerIds) => {
       requestedCatalogProviders = providerIds;
       return [
@@ -343,6 +344,7 @@ test('model catalog endpoint returns only configured providers', async () => {
         ],
         defaultModel: 'gpt-5-codex',
         status: 'ready',
+        harnesses: ['codex', 'opencode'],
       },
       {
         provider: 'openrouter',
@@ -357,6 +359,7 @@ test('model catalog endpoint returns only configured providers', async () => {
         ],
         defaultModel: 'vendor/code-model',
         status: 'ready',
+        harnesses: ['claude-code'],
       },
     ],
   });

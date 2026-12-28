@@ -430,6 +430,59 @@ def test_generation_runner_persists_codex_refresh_and_restores_private_mode(monk
     assert stat.S_IMODE(auth_path.stat().st_mode) == 0o600
 
 
+def test_claude_generation_uses_the_login_selected_in_accounts(monkeypatch, tmp_path):
+    paused, selected = tmp_path / "paused" / ".claude", tmp_path / "selected" / ".claude"
+    for home in (paused, selected):
+        home.mkdir(parents=True)
+        (home / ".credentials.json").write_text(
+            json.dumps(
+                {
+                    "claudeAiOauth": {
+                        "accessToken": home.parent.name,
+                        "refreshToken": "refresh",
+                        "expiresAt": 4_102_444_800_000,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+    credentials = tmp_path / "credentials"
+    credentials.mkdir()
+    (credentials / "account-activity.json").write_text(
+        json.dumps({"version": 1, "accounts": [{"provider": "claude", "path": str(paused), "active": False}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OPEN_KRITT_PROVIDER_CREDENTIALS_PATH", str(credentials / "providers.json"))
+    monkeypatch.delenv("ENGINE_RUNTIME_CONFIG_PATH", raising=False)
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ENGINE_CLAUDE_HOME", f"{paused},{selected}")
+    used = []
+
+    class RecordingHarness:
+        def run(self, *, env, **_kwargs):
+            login = Path(env["CLAUDE_CONFIG_DIR"]) / ".credentials.json"
+            used.append(json.loads(login.read_text(encoding="utf-8"))["claudeAiOauth"]["accessToken"])
+            return HarnessResult(payload=marked({"results": [raw_workflow()]}))
+
+    monkeypatch.setattr(generation_module, "harness_for", lambda *_args, **_kwargs: RecordingHarness())
+    job = {**generation_job(), "model_provider": "claude", "harness": "claude-code"}
+
+    GenerationRunner(SimpleNamespace(data_dir=str(tmp_path))).generate(job)
+
+    assert used == ["selected"]
+
+
+def test_generation_environment_keeps_a_claude_gateway_with_its_token(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "gateway-token")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.example.test")
+
+    env = generation_environment("claude")
+
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "gateway-token"
+    assert env["ANTHROPIC_BASE_URL"] == "https://gateway.example.test"
+
+
 def test_generation_runner_has_independent_timeout_and_retry_bounds(monkeypatch, tmp_path):
     class FailingHarness:
         def __init__(self):

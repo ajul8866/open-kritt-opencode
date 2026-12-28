@@ -64,6 +64,7 @@ The **harness** is the CLI agent runtime that executes the prompt against the wo
 | `codex` | The Codex CLI runner (each job gets an isolated home). |
 | `claude-code` | The Claude Code runner. |
 | `grok-build` | The Grok Build runner (`grok`, pinned to 1.0.5 in the engine image). |
+| `opencode` | The OpenCode runner (pinned to 2.6.7 in the engine image). It works with every provider. |
 
 The harness is what actually reads the repository, runs the agent loop, and returns the
 structured output your steps require.
@@ -87,11 +88,26 @@ matching Codex provider configuration is installed.
 
 | Provider | Default harness | Other supported harnesses |
 | --- | --- | --- |
-| `codex` | `codex` | — |
-| `claude` | `claude-code` | — |
-| `deepseek` | `codex` | — |
-| `openrouter` | `claude-code` | `codex` (advanced) |
-| `xai` | `grok-build` | — |
+| `codex` | `codex` | `opencode` |
+| `claude` | `claude-code` | `opencode` (API key only) |
+| `deepseek` | `codex` | `opencode` |
+| `openrouter` | `claude-code` | `codex` (advanced), `opencode` |
+| `xai` | `grok-build` | `opencode` (API key only) |
+
+### OpenCode
+
+OpenCode uses a ChatGPT login or an API key for `codex`, and an API key for every other
+provider. The form hides it for `claude` and `xai` when only a subscription or device login
+is configured, because those logins are tied to their own CLI.
+
+With a ChatGPT login, the job receives a short-lived access token without the refresh
+token. If the token could expire before the job's time limit, the engine renews the saved
+login through Codex first.
+
+open·kritt ignores OpenCode plugins, skills, and configuration in the scanned repository,
+and allows only the selected model provider. There is one exception: when the
+agent reads a file in a subfolder that has its own `AGENTS.md`, OpenCode adds that file to
+the conversation. Treat it like any other untrusted repository text.
 
 The engine image currently contains an experimental Cursor adapter and `cursor-agent`, but
 the API/UI intentionally expose no provider/Cursor combination. Cursor headless login and
@@ -113,5 +129,5 @@ Higher effort can find subtler bugs at the cost of time and tokens.
   [threat model](https://github.com/Kritt-ai/open-kritt/blob/main/docs/threat-model.md).
 </Note>
 
-Next: attach [skills](/scans/skills), [post-scripts](/scans/post-scripts), and
-[rankers](/scans/rankers).
+Next: connect [MCP servers](/scans/mcp-servers), or attach [skills](/scans/skills),
+[post-scripts](/scans/post-scripts), and [rankers](/scans/rankers).

@@ -74,24 +74,26 @@ export const DEFAULT_THINKING_EFFORT = 'medium';
 export const MODEL_PROVIDERS = ['codex', 'claude', 'openrouter', 'xai', 'deepseek'];
 export const DEFAULT_MODEL_PROVIDER = 'openrouter';
 
-export const HARNESSES = ['codex', 'claude-code', 'cursor', 'grok-build'];
+export const HARNESSES = ['codex', 'claude-code', 'cursor', 'grok-build', 'opencode'];
 export const HARNESS_ALIASES = {
   'codex-cli': 'codex',
   'cursor-agent': 'cursor',
   'cursor-cli': 'cursor',
   grok: 'grok-build',
+  'opencode-cli': 'opencode',
 };
 export const MODEL_PROVIDER_HARNESSES = {
-  codex: ['codex'],
-  claude: ['claude-code'],
-  openrouter: ['codex', 'claude-code'],
-  xai: ['grok-build'],
-  deepseek: ['codex'],
+  codex: ['codex', 'opencode'],
+  claude: ['claude-code', 'opencode'],
+  openrouter: ['codex', 'claude-code', 'opencode'],
+  xai: ['grok-build', 'opencode'],
+  deepseek: ['codex', 'opencode'],
 };
 export const HARNESS_THINKING_EFFORTS = {
   codex: ['default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   'claude-code': ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
   'grok-build': ['low', 'medium', 'high', 'xhigh'],
+  opencode: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
 };
 
 export const GENERATION_KINDS = ['workflow', 'post_script'];

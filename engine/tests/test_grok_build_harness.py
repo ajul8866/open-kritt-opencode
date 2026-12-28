@@ -30,7 +30,7 @@ def test_grok_harness_aliases_and_matrix():
     assert normalize_harness_name("grok") == "grok-build"
     assert normalize_harness_name("grok-build") == "grok-build"
     assert "xai" in MODEL_PROVIDERS
-    assert MODEL_PROVIDER_HARNESSES["xai"] == frozenset({"grok-build"})
+    assert MODEL_PROVIDER_HARNESSES["xai"] == frozenset({"grok-build", "opencode"})
     assert HARNESS_THINKING_EFFORTS["grok-build"] == frozenset({"low", "medium", "high", "xhigh"})
     assert PROVIDER_ENV_KEYS["xai"] == "XAI_API_KEY"
 

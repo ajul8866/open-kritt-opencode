@@ -3,7 +3,7 @@ title: "Claude Code"
 description: "Use a Claude subscription login or an Anthropic API key."
 ---
 
-The **Claude** provider uses the Claude Code harness. Choose either an eligible Claude
+The **Claude** provider uses the Claude Code harness by default. Choose either an eligible Claude
 subscription login or `ANTHROPIC_API_KEY`; they are separate billing paths.
 
 | Access method | Configuration | Model selection | Billing |
@@ -90,7 +90,7 @@ credential snapshot. If refresh cannot produce a usable credential, reconnect Cl
 ## What open·kritt configures
 
 - Provider: `claude`
-- Harness: `claude-code`
+- Harness: `claude-code`, or `opencode` with an API key
 - Credential: the saved Claude login **or** `ANTHROPIC_API_KEY`
 - Models: Claude Code aliases for a subscription login; Anthropic Models API results for
   an API key

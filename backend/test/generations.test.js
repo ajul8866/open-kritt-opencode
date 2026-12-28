@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import express from 'express';
 
 import { assertModelSelectionAvailable } from '../src/lib/modelSelection.js';
+import { availableHarnesses } from '../src/lib/modelProviders.js';
 import { validateGeneratedArtifact } from '../src/lib/serialize.js';
 import { ValidationError } from '../src/lib/validation.js';
 import { createGenerationsRouter } from '../src/routes/generations.js';
@@ -353,4 +354,26 @@ test('shared model availability enforces native catalogs and leaves OpenRouter u
       ),
     (error) => error instanceof ValidationError && error.errors[0].field === 'thinking_effort'
   );
+});
+
+test('OpenCode is offered for Claude and xAI only with an API key', async () => {
+  const options = (env) => ({ env, credentialsPath: '/nonexistent/providers.json' });
+
+  assert.deepEqual(availableHarnesses('claude', options({})), ['claude-code']);
+  assert.deepEqual(availableHarnesses('xai', options({})), ['grok-build']);
+  assert.deepEqual(availableHarnesses('codex', options({})), ['codex', 'opencode']);
+  assert.deepEqual(availableHarnesses('claude', options({ ANTHROPIC_API_KEY: 'key' })), ['claude-code', 'opencode']);
+  assert.deepEqual(availableHarnesses('xai', options({ OPEN_KRITT_XAI_API_KEY_CONFIGURED: '1' })), [
+    'grok-build',
+    'opencode',
+  ]);
+
+  const selection = { modelProvider: 'xai', model: 'grok-4.6', thinkingEffort: 'high', harness: 'opencode' };
+  const check = (getHarnesses) =>
+    assertModelSelectionAvailable(selection, { providerConfigured: async () => true, getHarnesses });
+  await assert.rejects(
+    () => check(() => ['grok-build']),
+    (error) => error instanceof ValidationError && error.errors[0].field === 'harness'
+  );
+  await assert.doesNotReject(() => check(() => ['grok-build', 'opencode']));
 });

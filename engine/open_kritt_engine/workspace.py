@@ -28,6 +28,20 @@ from .account_activity import (
     read_account_activity,
 )
 from .claude_auth import CLAUDE_OAUTH_EXPIRY_ENV, prepare_claude_job_credentials
+from .mcp_servers import (
+    CLAUDE_MCP_CONFIG_FILENAME,
+    MCP_SERVER_NAMES_ENV,
+    OPENCODE_MCP_CONFIG_FILENAME,
+    STDIO_SCRIPT_DIRECTORY,
+    claude_mcp_config,
+    codex_mcp_config,
+    grok_mcp_config,
+    load_mcp_servers,
+    opencode_mcp_config,
+    stdio_script,
+)
+from .opencode_auth import OpenCodeCredentialError, codex_api_key, codex_login_available, write_opencode_login
+from .opencode_config import OPENCODE_PROVIDERS
 from .provider_credentials import job_environment, provider_environment
 from .repository import (
     LOCAL_SNAPSHOT_REVISION,
@@ -161,9 +175,11 @@ def prepare_job_workspace(
     needs_codex_home = selected_harness == "codex"
     needs_claude_home = selected_harness == "claude-code"
     needs_grok_home = selected_harness == "grok-build"
+    needs_opencode_home = selected_harness == "opencode"
+    opencode_config_home = home / ".config" / "opencode"
     codex_source = (
         provider_home_for_job("codex", metadata_id, data_dir=data_dir)
-        if needs_codex_home and selected_provider == "codex"
+        if (needs_codex_home or needs_opencode_home) and selected_provider == "codex"
         else None
     )
     claude_source = (
@@ -185,6 +201,15 @@ def prepare_job_workspace(
         if grok_source
         else {}
     )
+    env = job_environment(selected_provider, selected_harness)
+    if needs_opencode_home:
+        prepare_opencode_credentials(
+            env,
+            selected_provider,
+            codex_source,
+            home / ".local" / "share",
+            job_seconds=_harness_timeout_seconds(data_dir),
+        )
     if needs_codex_home and codex_source:
         _copy_credential_files(Path(codex_source), codex_home, ("auth.json",))
     elif needs_codex_home and selected_provider == "openrouter":
@@ -210,8 +235,17 @@ def prepare_job_workspace(
         _install_agent_skills(claude_home, agent_skills or [])
     if needs_grok_home:
         _install_agent_skills(grok_home, agent_skills or [])
+    if needs_opencode_home:
+        _install_agent_skills(opencode_config_home, agent_skills or [])
+    mcp_server_names = _install_mcp_servers(
+        selected_harness,
+        home=home,
+        codex_home=codex_home,
+        claude_home=claude_home,
+        grok_home=grok_home,
+        opencode_config_home=opencode_config_home,
+    )
     job_uid, job_gid = _job_identity(metadata_id)
-    env = job_environment(selected_provider, selected_harness)
     env.update(
         {
             "HOME": str(home),
@@ -230,6 +264,8 @@ def prepare_job_workspace(
     )
     if claude_oauth_expires_at_ms is not None:
         env[CLAUDE_OAUTH_EXPIRY_ENV] = str(claude_oauth_expires_at_ms)
+    if mcp_server_names:
+        env[MCP_SERVER_NAMES_ENV] = ",".join(mcp_server_names)
     _secure_job_tree(root, job_uid, job_gid)
     return JobWorkspace(
         root_dir=str(root),
@@ -243,6 +279,74 @@ def prepare_job_workspace(
         provider_account_id=provider_account.get("id"),
         provider_account_email=provider_account.get("email"),
     )
+
+
+def prepare_opencode_credentials(
+    env: dict[str, str],
+    provider: str,
+    codex_source: str | None,
+    data_home: Path,
+    *,
+    job_seconds: float,
+) -> None:
+    """Give an OpenCode job exactly one credential for its provider."""
+
+    _provider_id, key_names = OPENCODE_PROVIDERS.get(provider, ("", ()))
+    if provider == "codex":
+        if codex_login_available(codex_source):
+            write_opencode_login(codex_source, data_home, job_seconds=job_seconds)
+            # The leased login must be the account that is used and recorded.
+            for key_name in key_names:
+                env.pop(key_name, None)
+            return
+        if api_key := codex_api_key(codex_source, env):
+            env["CODEX_API_KEY"] = api_key
+    if not any(env.get(key_name) for key_name in key_names):
+        credential = "a ChatGPT login or an API key" if provider == "codex" else "an API key"
+        raise OpenCodeCredentialError(
+            f"OpenCode needs {credential} for the {provider} provider. Add one in Accounts or choose another harness."
+        )
+
+
+def _write_private_text(path: Path, value: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(value)
+    path.chmod(0o600)
+
+
+def _install_mcp_servers(
+    harness: str,
+    *,
+    home: Path,
+    codex_home: Path,
+    claude_home: Path,
+    grok_home: Path,
+    opencode_config_home: Path,
+) -> list[str]:
+    """Write operator-managed MCP servers in the harness's own format."""
+
+    servers = load_mcp_servers(harness)
+    if not servers:
+        return []
+    for server in servers:
+        if server.transport == "stdio":
+            _write_private_text(home / STDIO_SCRIPT_DIRECTORY / server.script_name, stdio_script(server))
+    if harness == "codex":
+        config = codex_home / "config.toml"
+        existing = config.read_text(encoding="utf-8") if config.is_file() else ""
+        separator = "\n" if existing else ""
+        _write_private_text(config, f"{existing}{separator}{codex_mcp_config(servers)}")
+    elif harness == "claude-code":
+        _write_private_text(claude_home / CLAUDE_MCP_CONFIG_FILENAME, json.dumps(claude_mcp_config(servers)))
+    elif harness == "grok-build":
+        _write_private_text(grok_home / "config.toml", grok_mcp_config(servers))
+    elif harness == "opencode":
+        _write_private_text(
+            opencode_config_home / OPENCODE_MCP_CONFIG_FILENAME, json.dumps(opencode_mcp_config(servers))
+        )
+    return [server.name for server in servers]
 
 
 def _job_identity(metadata_id: int) -> tuple[int, int]:
@@ -1768,6 +1872,19 @@ def grok_home_for_job(metadata_id: int, *, data_dir: str | None = None) -> str:
     """Select one currently configured Grok/xAI login for a new unit of work."""
 
     return provider_home_for_job("xai", metadata_id, data_dir=data_dir)
+
+
+def prepare_claude_generation_home(source_home: str, target_home: Path, *, timeout_seconds: int) -> int | None:
+    """Snapshot one Claude login for a tool-free call, as a scan job would get it."""
+
+    target_home.mkdir(parents=True, exist_ok=True)
+    expires_at_ms = (
+        prepare_claude_job_credentials(Path(source_home), target_home, harness_timeout_seconds=timeout_seconds)
+        if source_home
+        else None
+    )
+    _prepare_claude_config(target_home)
+    return expires_at_ms
 
 
 def _codex_account_info(home: str) -> dict[str, str | None]:

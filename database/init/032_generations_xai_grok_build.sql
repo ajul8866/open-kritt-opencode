@@ -1,27 +1,6 @@
 -- Allow xAI Grok Build generations alongside existing provider/harness pairs.
-
-ALTER TABLE public.generations
-    DROP CONSTRAINT IF EXISTS generations_model_provider_check;
-
-ALTER TABLE public.generations
-    ADD CONSTRAINT generations_model_provider_check
-    CHECK (model_provider IN ('codex', 'claude', 'openrouter', 'xai'));
-
-ALTER TABLE public.generations
-    DROP CONSTRAINT IF EXISTS generations_harness_check;
-
-ALTER TABLE public.generations
-    ADD CONSTRAINT generations_harness_check
-    CHECK (harness IN ('codex', 'claude-code', 'grok-build'));
-
-ALTER TABLE public.generations
-    DROP CONSTRAINT IF EXISTS generations_check;
-
-ALTER TABLE public.generations
-    ADD CONSTRAINT generations_check
-    CHECK (
-        (model_provider = 'codex' AND harness = 'codex') OR
-        (model_provider = 'claude' AND harness = 'claude-code') OR
-        model_provider = 'openrouter' OR
-        (model_provider = 'xai' AND harness = 'grok-build')
-    );
+--
+-- The CHECK constraints this file used to manage now live only in
+-- 034_opencode_harness.sql. Every migration runs again on each backend start, so
+-- re-adding an older, narrower list here would fail as soon as a row uses a
+-- newer provider or harness.

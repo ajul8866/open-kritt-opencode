@@ -144,6 +144,7 @@ export default function Sidebar({ onShareCommunity }) {
       </div>
       <div className="sidebar-nav-group" style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
         <NavItem label="Agent skills" to="/agent-skills" active={isActive('/agent-skills')} />
+        <NavItem label="MCP servers" to="/mcp-servers" active={isActive('/mcp-servers')} />
         <NavItem label="Severity rankers" to="/severity-rankers" active={isActive('/severity-rankers')} />
         <NavItem label="Post-scripts" to="/post-scripts" active={isActive('/post-scripts')} />
       </div>

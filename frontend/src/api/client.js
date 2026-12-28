@@ -222,6 +222,14 @@ export const api = {
   createAgentSkill: (body) => request('/agent-skills', { method: 'POST', body }),
   updateAgentSkill: (id, body) => request(`/agent-skills/${id}`, { method: 'PUT', body }),
   deleteAgentSkill: (id) => request(`/agent-skills/${id}`, { method: 'DELETE' }),
+  // MCP servers installed into job homes; responses never contain secret values
+  mcpServers: () => request('/mcp-servers', { cache: 'no-store' }),
+  mcpServer: (id) => request(`/mcp-servers/${encodeURIComponent(id)}`, { cache: 'no-store' }),
+  createMcpServer: (body) => request('/mcp-servers', { method: 'POST', body }),
+  updateMcpServer: (id, body) => request(`/mcp-servers/${encodeURIComponent(id)}`, { method: 'PUT', body }),
+  setMcpServerEnabled: (id, enabled) =>
+    request(`/mcp-servers/${encodeURIComponent(id)}`, { method: 'PATCH', body: { enabled } }),
+  deleteMcpServer: (id) => request(`/mcp-servers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   // severity rankers
   severityRankers: () => request('/severity-rankers'),
   severityRanker: (id) => request(`/severity-rankers/${id}`),

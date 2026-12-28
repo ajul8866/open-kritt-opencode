@@ -9,18 +9,34 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
 
 from .account_activity import filter_account_environment, read_account_activity
+from .claude_auth import CLAUDE_OAUTH_EXPIRY_ENV, ClaudeCredentialError, ClaudeCredentialRateLimited
 from .codex_auth import preserve_codex_auth_metadata
-from .harnesses import HarnessError, harness_failure_retry_count, harness_for, normalize_harness_name
+from .harnesses import (
+    OPENCODE_LOGIN_DATA_HOME_ENV,
+    HarnessError,
+    harness_failure_retry_count,
+    harness_for,
+    normalize_harness_name,
+)
+from .opencode_auth import OpenCodeCredentialError
 from .prompting import append_schema_prompt
 from .provider_credentials import provider_environment
 from .runtime_config import runtime_int
 from .schema import EXTRACTOR_HELPER_FIELD
-from .workspace import codex_home_for_job, grok_home_for_job, provider_account_lease
+from .workspace import (
+    codex_home_for_job,
+    grok_home_for_job,
+    prepare_claude_generation_home,
+    prepare_opencode_credentials,
+    provider_account_lease,
+    provider_home_for_job,
+)
 
 BUILTIN_KEYS = (
     "repo_full",
@@ -62,16 +78,17 @@ GENERATION_RETRY_COUNT_DEFAULT = 1
 GENERATION_RETRY_COUNT_CAP = 1
 UNSAFE_OBJECT_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 MODEL_PROVIDER_HARNESSES = {
-    "codex": frozenset({"codex"}),
-    "claude": frozenset({"claude-code"}),
-    "openrouter": frozenset({"codex", "claude-code"}),
-    "xai": frozenset({"grok-build"}),
-    "deepseek": frozenset({"codex"}),
+    "codex": frozenset({"codex", "opencode"}),
+    "claude": frozenset({"claude-code", "opencode"}),
+    "openrouter": frozenset({"codex", "claude-code", "opencode"}),
+    "xai": frozenset({"grok-build", "opencode"}),
+    "deepseek": frozenset({"codex", "opencode"}),
 }
 HARNESS_THINKING_EFFORTS = {
     "codex": frozenset({"default", "low", "medium", "high", "xhigh", "max", "ultra"}),
     "claude-code": frozenset({"default", "low", "medium", "high", "xhigh", "max"}),
     "grok-build": frozenset({"low", "medium", "high", "xhigh"}),
+    "opencode": frozenset({"default", "low", "medium", "high", "xhigh", "max"}),
 }
 
 IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
@@ -104,7 +121,7 @@ GENERATION_COMMON_ENV_KEYS = frozenset(
 )
 GENERATION_PROVIDER_ENV_KEYS = {
     "codex": frozenset({"CODEX_API_KEY", "OPENAI_API_KEY", "CODEX_HOME"}),
-    "claude": frozenset({"ANTHROPIC_API_KEY"}),
+    "claude": frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"}),
     "openrouter": frozenset({"OPENROUTER_API_KEY"}),
     "xai": frozenset({"XAI_API_KEY", "GROK_BIN", "GROK_HOME"}),
     "deepseek": frozenset({"DEEPSEEK_API_KEY"}),
@@ -777,6 +794,48 @@ class GenerationRunner:
         with tempfile.TemporaryDirectory(prefix="account-home-") as empty_home:
             return self._generate(job, empty_home)
 
+    def _prepare_credentials(
+        self,
+        request: dict[str, str],
+        env: dict[str, str],
+        temporary_home: str,
+        codex_home: str | None,
+        claude_home: str | None,
+    ) -> None:
+        """Snapshot the login selected in Accounts for harnesses that need their own home."""
+
+        try:
+            if request["harness"] == "opencode":
+                data_home = Path(temporary_home) / "opencode-data"
+                prepare_opencode_credentials(
+                    env,
+                    request["model_provider"],
+                    codex_home,
+                    data_home,
+                    job_seconds=self._timeout_seconds(),
+                )
+                env[OPENCODE_LOGIN_DATA_HOME_ENV] = str(data_home)
+                env.pop("CODEX_HOME", None)
+            elif claude_home is not None:
+                target = Path(temporary_home) / ".claude"
+                expires_at_ms = prepare_claude_generation_home(
+                    claude_home, target, timeout_seconds=self._timeout_seconds()
+                )
+                env["CLAUDE_CONFIG_DIR"] = str(target)
+                if expires_at_ms is not None:
+                    env[CLAUDE_OAUTH_EXPIRY_ENV] = str(expires_at_ms)
+        except ClaudeCredentialRateLimited as exc:
+            raise HarnessError(
+                str(exc),
+                code=exc.limit_kind,
+                harness=request["harness"],
+                retry_after_seconds=exc.retry_after_seconds,
+            ) from exc
+        except (ClaudeCredentialError, OpenCodeCredentialError) as exc:
+            raise HarnessError(
+                str(exc), code="auth_failed", public_message=str(exc), harness=request["harness"]
+            ) from exc
+
     def _generate(self, job: dict[str, Any], empty_home: str) -> GenerationRunResult:
         request = validate_generation_job(job)
         schema = generation_response_schema(request["kind"])
@@ -798,7 +857,12 @@ class GenerationRunner:
         )
         selected_grok_home = (
             grok_home_for_job(0, data_dir=getattr(self.config, "data_dir", None))
-            if request["model_provider"] == "xai"
+            if request["model_provider"] == "xai" and request["harness"] == "grok-build"
+            else None
+        )
+        selected_claude_home = (
+            provider_home_for_job("claude", 0, data_dir=getattr(self.config, "data_dir", None))
+            if request["model_provider"] == "claude" and request["harness"] == "claude-code"
             else None
         )
         if selected_codex_home == "":
@@ -810,6 +874,7 @@ class GenerationRunner:
             codex_home=selected_codex_home,
             grok_home=selected_grok_home,
         )
+        self._prepare_credentials(request, env, empty_home, selected_codex_home, selected_claude_home)
         last_error: Exception | None = None
         feedback = ""
         failure_counts = {"regular": 0, "cyber_safety_blocked": 0}
@@ -817,7 +882,7 @@ class GenerationRunner:
             try:
                 with provider_account_lease(
                     request["model_provider"],
-                    selected_codex_home or selected_grok_home,
+                    selected_codex_home or selected_grok_home or selected_claude_home,
                     data_dir=getattr(self.config, "data_dir", None),
                     env=env,
                 ):

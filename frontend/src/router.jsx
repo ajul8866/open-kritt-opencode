@@ -12,6 +12,8 @@ import PostScripts from './pages/PostScripts.jsx';
 import PostScriptEditor from './pages/PostScriptEditor.jsx';
 import AgentSkills from './pages/AgentSkills.jsx';
 import AgentSkillEditor from './pages/AgentSkillEditor.jsx';
+import McpServers from './pages/McpServers.jsx';
+import McpServerEditor from './pages/McpServerEditor.jsx';
 import SeverityRankers from './pages/SeverityRankers.jsx';
 import SeverityRankerEditor from './pages/SeverityRankerEditor.jsx';
 import Steps from './pages/Steps.jsx';
@@ -45,6 +47,9 @@ export const router = createBrowserRouter(
         { path: 'agent-skills', element: <AgentSkills /> },
         { path: 'agent-skills/new', element: <AgentSkillEditor /> },
         { path: 'agent-skills/:id', element: <AgentSkillEditor /> },
+        { path: 'mcp-servers', element: <McpServers /> },
+        { path: 'mcp-servers/new', element: <McpServerEditor /> },
+        { path: 'mcp-servers/:id', element: <McpServerEditor /> },
         { path: 'severity-rankers', element: <SeverityRankers /> },
         { path: 'severity-rankers/new', element: <SeverityRankerEditor /> },
         { path: 'severity-rankers/:id', element: <SeverityRankerEditor /> },

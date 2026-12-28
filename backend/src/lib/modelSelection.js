@@ -1,6 +1,6 @@
 import { prisma } from '../db.js';
 import { modelCatalogEntry } from './modelCatalog.js';
-import { isModelProviderConfigured } from './modelProviders.js';
+import { availableHarnesses, isModelProviderConfigured } from './modelProviders.js';
 import { ValidationError } from './validation.js';
 
 async function findCatalog(provider) {
@@ -8,11 +8,20 @@ async function findCatalog(provider) {
 }
 
 export async function assertModelSelectionAvailable(
-  { modelProvider, model, thinkingEffort },
-  { providerConfigured = isModelProviderConfigured, getCatalog = findCatalog } = {}
+  { modelProvider, model, thinkingEffort, harness },
+  { providerConfigured = isModelProviderConfigured, getHarnesses = availableHarnesses, getCatalog = findCatalog } = {}
 ) {
   if (!(await providerConfigured(modelProvider))) {
     throw new ValidationError([{ field: 'model_provider', message: 'The selected model provider is not configured.' }]);
+  }
+
+  if (harness === 'opencode' && !getHarnesses(modelProvider).includes(harness)) {
+    throw new ValidationError([
+      {
+        field: 'harness',
+        message: `OpenCode needs an API key for provider "${modelProvider}"; the saved login works only with its own harness.`,
+      },
+    ]);
   }
 
   if (modelProvider === 'openrouter' || modelProvider === 'xai') return;

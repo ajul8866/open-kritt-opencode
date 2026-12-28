@@ -4,15 +4,15 @@ description: 'Save a DeepSeek key, discover models, and run scans or draft gener
 ---
 
 The **DeepSeek** provider uses `DEEPSEEK_API_KEY` and runs through the **Codex**
-harness. It is available for scans, workflow and post-script drafts, model discovery,
-and a short API check from Accounts.
+harness by default, or through **OpenCode**. It is available for scans, workflow and
+post-script drafts, model discovery, and a short API check from Accounts.
 
 1. Open **Accounts**. If DeepSeek is hidden, select it under **Show or hide providers**.
 2. Obtain a key from the [DeepSeek platform](https://platform.deepseek.com/api_keys),
    then select **Add DeepSeek key** in Accounts.
 3. Select **Load DeepSeek models** to retrieve the current authenticated model list.
 4. Create or duplicate a scan, choose **DeepSeek**, then select one of the models from
-   the live catalog. Codex is selected as the compatible harness.
+   the live catalog. Codex is selected as the default harness.
 5. Optionally choose a model in Accounts and select **Run text API check**. This sends the fixed message
    “Reply with OK.” and may incur a small API charge. The check reports success or
    a sanitized error.

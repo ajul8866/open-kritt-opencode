@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { prisma } from '../db.js';
 import { buildModelCatalogResponse, hasModelCatalog } from '../lib/modelCatalog.js';
-import { configuredModelProviders } from '../lib/modelProviders.js';
+import { availableHarnesses, configuredModelProviders } from '../lib/modelProviders.js';
 
 async function findCatalogs(providerIds) {
   if (!providerIds.length) return [];
@@ -12,6 +12,7 @@ async function findCatalogs(providerIds) {
 export function createModelCatalogRouter({
   getConfiguredProviders = configuredModelProviders,
   getCatalogs = findCatalogs,
+  getHarnesses = availableHarnesses,
 } = {}) {
   const router = Router();
 
@@ -21,7 +22,10 @@ export function createModelCatalogRouter({
       const providers = getConfiguredProviders();
       const catalogProviders = providers.filter(hasModelCatalog);
       const catalogs = await getCatalogs(catalogProviders);
-      res.json(buildModelCatalogResponse(providers, catalogs));
+      const catalog = buildModelCatalogResponse(providers, catalogs);
+      res.json({
+        providers: catalog.providers.map((entry) => ({ ...entry, harnesses: getHarnesses(entry.provider) })),
+      });
     } catch (e) {
       next(e);
     }

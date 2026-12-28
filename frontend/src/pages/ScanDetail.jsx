@@ -15,7 +15,7 @@ import {
   storageWarningPresentation,
 } from '../lib/format.js';
 import { isScanDeletable, postOutputSummary } from '../lib/scanPresentation.js';
-import { configuredModelCatalog, configuredModelProviders } from '../lib/modelProviders.js';
+import { configuredModelCatalog, configuredModelProviders, HARNESS_LABELS } from '../lib/modelProviders.js';
 import { createLatestFieldMutationQueue } from '../lib/latestMutation.js';
 import { duplicateScanPath } from '../lib/scanDuplication.js';
 import { useUnsavedChangesPrompt } from '../lib/useUnsavedChangesPrompt.js';
@@ -1985,9 +1985,7 @@ function scanErrorTimestamp(error) {
 const EXTENDED_ACTIVE_JOB_MS = 45 * 60 * 1000;
 const ACTIVE_JOB_DEPTH_PALETTE_SIZE = 6;
 const ACTIVE_JOB_HARNESS_LABELS = Object.freeze({
-  codex: 'Codex CLI',
-  'claude-code': 'Claude Code',
-  'grok-build': 'Grok Build',
+  ...HARNESS_LABELS,
   droid: 'Factory Droid',
 });
 

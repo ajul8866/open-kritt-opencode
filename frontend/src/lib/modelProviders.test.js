@@ -305,25 +305,49 @@ describe('refreshedModelReferences', () => {
 });
 
 describe('model provider harnesses', () => {
+  it('hides harnesses the backend reports as unusable with the configured account', () => {
+    const limited = configuredModelCatalog({
+      providers: [
+        { provider: 'claude', harnesses: ['claude-code'] },
+        { provider: 'xai', harnesses: ['grok-build', 'opencode'] },
+      ],
+    });
+
+    expect(harnessesForModelProvider('claude', limited)).toEqual(['claude-code']);
+    expect(harnessesForModelProvider('xai', limited)).toEqual(['grok-build', 'opencode']);
+    expect(harnessesForModelProvider('codex', limited)).toEqual(['codex', 'opencode']);
+  });
+
+  it('limits OpenCode to the efforts it supports', () => {
+    expect(thinkingEffortsForModel({}, 'openrouter', 'any/model', [], 'opencode')).toEqual([
+      'default',
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ]);
+  });
+
   it('pairs Codex and Claude with their native harnesses', () => {
-    expect(harnessesForModelProvider('codex')).toEqual(['codex']);
-    expect(harnessesForModelProvider('claude')).toEqual(['claude-code']);
+    expect(harnessesForModelProvider('codex')).toEqual(['codex', 'opencode']);
+    expect(harnessesForModelProvider('claude')).toEqual(['claude-code', 'opencode']);
     expect(defaultHarnessForModelProvider('codex')).toBe('codex');
     expect(defaultHarnessForModelProvider('claude')).toBe('claude-code');
   });
 
   it('defaults OpenRouter to Claude Code and retains Codex as an advanced option', () => {
-    expect(harnessesForModelProvider('openrouter')).toEqual(['claude-code', 'codex']);
+    expect(harnessesForModelProvider('openrouter')).toEqual(['claude-code', 'codex', 'opencode']);
     expect(defaultHarnessForModelProvider('openrouter')).toBe('claude-code');
   });
 
   it('pairs xAI with the Grok Build harness', () => {
-    expect(harnessesForModelProvider('xai')).toEqual(['grok-build']);
+    expect(harnessesForModelProvider('xai')).toEqual(['grok-build', 'opencode']);
     expect(defaultHarnessForModelProvider('xai')).toBe('grok-build');
   });
 
   it('pairs DeepSeek with the Codex harness', () => {
-    expect(harnessesForModelProvider('deepseek')).toEqual(['codex']);
+    expect(harnessesForModelProvider('deepseek')).toEqual(['codex', 'opencode']);
     expect(defaultHarnessForModelProvider('deepseek')).toBe('codex');
     expect(thinkingEffortsForModel(modelCatalog, 'deepseek', 'deepseek-flash', [], 'codex')).toEqual([
       'low',

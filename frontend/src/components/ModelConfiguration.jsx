@@ -25,7 +25,7 @@ export function modelConfigurationForCatalog(current, providers, catalog) {
     ? previousProvider
     : MODEL_PROVIDER_IDS.find((provider) => providers.includes(provider)) || '';
   const model = modelForCatalogChange(current?.model || '', previousProvider, modelProvider, catalog);
-  const harness = harnessesForModelProvider(modelProvider).includes(current?.harness)
+  const harness = harnessesForModelProvider(modelProvider, catalog).includes(current?.harness)
     ? current.harness
     : defaultHarnessForModelProvider(modelProvider);
   const thinkingEffort = thinkingEffortForModelChange(
@@ -41,7 +41,7 @@ export function modelConfigurationForCatalog(current, providers, catalog) {
 }
 
 export function modelConfigurationIsValid(value, providers, catalog) {
-  const compatibleHarnesses = harnessesForModelProvider(value.model_provider);
+  const compatibleHarnesses = harnessesForModelProvider(value.model_provider, catalog);
   const efforts = thinkingEffortsForModel(catalog, value.model_provider, value.model, THINKING_EFFORTS, value.harness);
   return (
     providers.includes(value.model_provider) &&
@@ -62,7 +62,7 @@ export default function ModelConfiguration({
 }) {
   const { visible } = useProviderVisibility();
   const providerConfigured = providers.includes(value.model_provider);
-  const compatibleHarnesses = harnessesForModelProvider(value.model_provider);
+  const compatibleHarnesses = harnessesForModelProvider(value.model_provider, catalog);
   const selectableModels = modelsForModelProvider(catalog, value.model_provider);
   const selectedModel = selectableModels.find((model) => model.id === value.model);
   const providerCatalog = modelCatalogForProvider(catalog, value.model_provider);

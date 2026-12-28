@@ -1,0 +1,93 @@
+---
+title: "MCP servers"
+description: "Give scan agents extra tools through the Model Context Protocol."
+---
+
+MCP servers add tools to the agents that run your scans, such as a documentation search,
+an issue tracker, or a tool of your own. Open **MCP servers** under **Configure** to add
+one and choose which harnesses use it.
+
+A server applies to every new scan, post-script, and post-processing job that runs on one
+of its harnesses. Jobs that already started keep the servers they began with. AI draft
+generation never uses MCP servers.
+
+<Warning>
+  An MCP server widens what a scan of untrusted code can reach. The agent can read the
+  headers and environment variables you save here, and it can send repository content to the
+  server through a tool call. Add only servers you trust, and use a narrowly scoped,
+  read-only token for each one.
+</Warning>
+
+## Add a server
+
+<Steps>
+  <Step title="Name it">
+    Use lowercase letters, numbers, `-`, and single `_` characters. Start with a letter and
+    end with a letter or number. Agents see the name in front of every tool.
+  </Step>
+  <Step title="Choose harnesses">
+    Pick any of Codex CLI, Claude Code, Grok Build, and OpenCode.
+  </Step>
+  <Step title="Choose a transport">
+    **Remote URL** needs an HTTP address and optional headers. **Local command** needs a
+    program that speaks MCP over stdio, with optional arguments and environment variables.
+  </Step>
+  <Step title="Save">
+    The server is on by default. Use the **On/Off** switch in the list to stop using it
+    without losing its settings.
+  </Step>
+</Steps>
+
+## Remote URL servers
+
+The job container must be able to reach the address. `localhost` is the job container
+itself, not your computer, so a server running on your computer needs an address that
+containers can reach.
+
+The URL stays visible in the UI and API, so put secrets in headers. Headers are sent as you
+typed them. open·kritt does not run an OAuth sign-in for MCP servers; create a token at the
+provider and add it as a header, for example `Authorization` with the value
+`Bearer <token>`.
+
+References such as `$NAME`, `${NAME}`, `{env:NAME}`, and `{file:path}` are rejected in URLs
+and headers, because some harnesses would replace them with other values.
+
+## Local command servers
+
+The command runs inside the job container, in the job's home folder. The repository is at
+`/workspace`. The image includes `npx` and `python3`, but not `uvx`; a package that is not
+in the image is downloaded for every job.
+
+Arguments stay visible in the UI and API. Put secrets in environment variables. The
+server process receives the variables you add here, but not the provider API key of the
+job.
+
+## Secrets
+
+Header and environment variable values are stored in the engine credential directory with
+private file permissions, not in Postgres. The UI and API never return a saved value.
+
+When you edit a server, leave a value empty to keep the saved one. You must enter it again
+after changing the command, the arguments, or the scheme, host, or port of the URL, so that
+a saved secret cannot be redirected to a different program or server.
+
+The open·kritt API has no authentication by default. Anyone who can reach it can add an
+MCP server that later scans will use. Keep it private, as described in the
+[threat model](https://github.com/Kritt-ai/open-kritt/blob/main/docs/threat-model.md).
+
+## Repository configuration is ignored
+
+open·kritt does not load MCP servers that a scanned repository defines, such as those in
+`.mcp.json`, `.codex/config.toml`, or `opencode.json`.
+
+## Troubleshooting
+
+- A server that cannot start or be reached does not fail the scan. The agent continues
+  without its tools.
+- An invalid saved entry is skipped. Check `docker compose logs engine` for the reason; the
+  log never contains secret values.
+- Whether an agent uses a tool depends on the prompt. Name the server in the workflow step
+  when it matters.
+
+Next: choose a [model and harness](/scans/model-and-harness) or attach
+[skills](/scans/skills).

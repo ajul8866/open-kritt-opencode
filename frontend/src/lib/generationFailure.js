@@ -1,3 +1,5 @@
+import { HARNESS_LABELS } from './modelProviders.js';
+
 const DIAGNOSTIC_SUFFIX_RE = /\s*Diagnostic:\s*([a-z0-9_-]+)\s*\(generation\s+(\d+)\)\.?\s*$/i;
 
 const PROVIDER_LABELS = {
@@ -5,12 +7,7 @@ const PROVIDER_LABELS = {
   claude: 'Claude',
   openrouter: 'OpenRouter',
   xai: 'xAI',
-};
-
-const HARNESS_LABELS = {
-  codex: 'Codex CLI',
-  'claude-code': 'Claude Code',
-  'grok-build': 'Grok Build',
+  deepseek: 'DeepSeek',
 };
 
 function text(value) {

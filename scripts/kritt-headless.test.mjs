@@ -354,6 +354,33 @@ test('a depth override for another provider starts from that provider default mo
   assert.equal(client.calls[0].model_overrides[0].model, 'vendor/default');
 });
 
+test('interactive scan creation offers OpenCode only when the backend can authenticate it', async (t) => {
+  const rootDir = await temporaryProject(t);
+  const offered = [];
+  for (const harnesses of [['grok-build'], ['grok-build', 'opencode'], undefined]) {
+    const client = scanCreationClient();
+    client.modelProviders = async () => ({ providers: ['xai'] });
+    client.modelCatalog = async () => ({
+      providers: [{ provider: 'xai', input: 'text', status: 'ready', defaultModel: 'grok-4.6', models: [], harnesses }],
+    });
+    const prompter = new ScanPrompter();
+    const originalSelect = prompter.select.bind(prompter);
+    prompter.select = async (question, items) => {
+      if (question.endsWith('Model provider')) return 'xai';
+      if (question === 'Harness') {
+        offered.push(items);
+        return items.at(-1);
+      }
+      return originalSelect(question, items);
+    };
+
+    await createScanInteractively({ client, prompter, io: testIo(), rootDir });
+    assert.equal(client.calls[0].harness, offered.at(-1).at(-1));
+  }
+
+  assert.deepEqual(offered, [['grok-build'], ['grok-build', 'opencode'], ['grok-build', 'opencode']]);
+});
+
 test('interactive scan creation handles the backend launch-policy choice', async (t) => {
   const rootDir = await temporaryProject(t);
   const client = scanCreationClient();

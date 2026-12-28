@@ -314,6 +314,7 @@ def test_agent_cli_builds_use_exact_package_versions():
         assert "@openai/codex@0.145.0 \\\n    && codex --version" in dockerfiles[name]
         assert "@anthropic-ai/claude-code@2.1.215" in dockerfiles[name]
     assert "@anthropic-ai/claude-code@2.1.215" in dockerfiles["claude-runner"]
+    assert "--allow-scripts=@opencode/cli @opencode/cli@2.6.7 \\\n    && opencode --version" in dockerfiles["engine"]
     for name in ("engine", "backend"):
         assert "GROK_BUILD_VERSION=1.0.5" in dockerfiles[name]
         assert "https://x.ai/cli/grok-${GROK_BUILD_VERSION}-" in dockerfiles[name]

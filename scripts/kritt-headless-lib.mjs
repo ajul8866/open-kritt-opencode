@@ -18,11 +18,11 @@ import {
 import { isInteractiveTerminal } from './kritt-ui.mjs';
 
 const PROVIDER_HARNESSES = Object.freeze({
-  codex: ['codex'],
-  claude: ['claude-code'],
-  openrouter: ['claude-code', 'codex'],
-  xai: ['grok-build'],
-  deepseek: ['codex'],
+  codex: ['codex', 'opencode'],
+  claude: ['claude-code', 'opencode'],
+  openrouter: ['claude-code', 'codex', 'opencode'],
+  xai: ['grok-build', 'opencode'],
+  deepseek: ['codex', 'opencode'],
 });
 const PROVIDER_EFFORTS = Object.freeze({
   codex: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
@@ -35,6 +35,7 @@ const HARNESS_EFFORTS = Object.freeze({
   codex: ['default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   'claude-code': ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
   'grok-build': ['low', 'medium', 'high', 'xhigh'],
+  opencode: ['default', 'low', 'medium', 'high', 'xhigh', 'max'],
 });
 const RESOURCE_IMPORTS = Object.freeze({
   workflow: Object.freeze({
@@ -463,14 +464,17 @@ async function chooseModelSelection(prompter, providers, catalogs, { prefix = ''
     label: (value) => value,
     defaultIndex: Math.max(0, providers.indexOf(fallback?.model_provider)),
   });
-  const harnesses = PROVIDER_HARNESSES[provider];
+  const catalog = catalogs.get(provider) || {};
+  // The backend leaves out harnesses that cannot sign in with the configured account.
+  const harnesses = PROVIDER_HARNESSES[provider].filter(
+    (candidate) => !Array.isArray(catalog.harnesses) || catalog.harnesses.includes(candidate)
+  );
   // A fallback model ID means nothing to another provider.
   const fallbackModel = fallback?.model_provider === provider ? fallback.model : null;
   const harness = await prompter.select(`${prefix}Harness`, harnesses, {
     label: (value) => value,
     defaultIndex: Math.max(0, harnesses.indexOf(fallback?.harness)),
   });
-  const catalog = catalogs.get(provider) || {};
   const models = Array.isArray(catalog.models) ? catalog.models.filter((model) => model?.id) : [];
   let model;
   if (catalog.input === 'text' || provider === 'openrouter' || provider === 'xai') {

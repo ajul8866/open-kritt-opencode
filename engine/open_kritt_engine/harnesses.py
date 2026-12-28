@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -16,6 +17,25 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from .claude_auth import CLAUDE_OAUTH_EXPIRY_ENV, claude_oauth_timeout_seconds
+from .mcp_servers import (
+    CLAUDE_MCP_CONFIG_FILENAME,
+    MCP_STARTUP_TIMEOUT_SECONDS,
+    OPENCODE_MCP_CONFIG_FILENAME,
+    mcp_server_names,
+)
+from .opencode_config import (
+    OPENCODE_ERROR_CODES,
+    OPENCODE_PROVIDERS,
+    OPENCODE_RUNTIME_ENV,
+    build_opencode_config,
+    installed_opencode_skills,
+    opencode_answer_candidates,
+    opencode_failure,
+    opencode_model_argument,
+    opencode_usage,
+    opencode_wait_monitor,
+    write_opencode_config,
+)
 from .provider_credentials import provider_environment
 from .resource_diagnostics import local_resource_failure_message
 from .runtime_config import runtime_float, runtime_int
@@ -206,6 +226,8 @@ DEFAULT_MODEL_PROVIDER = "openrouter"
 MODEL_PROVIDERS = {"codex", "claude", "openrouter", "xai", "deepseek"}
 GROK_BUILD_THINKING_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
 DEFAULT_GROK_BUILD_MODEL = "grok-4.6"
+# Engine-internal: where draft generation placed a converted ChatGPT login.
+OPENCODE_LOGIN_DATA_HOME_ENV = "OPEN_KRITT_OPENCODE_DATA_HOME"
 GROK_BUILD_RUNTIME_ENV = {
     # A fresh per-job GROK_HOME prevents account-level configuration from
     # leaking into scans. Keep the CLI's project-config trust gate enabled too,
@@ -243,6 +265,7 @@ CLAUDE_WORKSPACE_SYSTEM_PROMPT = (
     "Use Claude Code file-search tools scoped to the workspace instead of broad shell traversal."
 )
 TRUE_ENV_VALUES = {"1", "true", "yes", "on"}
+PROCESS_POLL_SECONDS = 0.5
 CLAUDE_RUNNER_WORKDIR = "/workspace"
 CLAUDE_RUNNER_HOME = "/home/runner"
 SCAN_SANDBOX_NETWORK_PREFIX = "open-kritt-scan-"
@@ -440,14 +463,16 @@ def _env_enabled(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in TRUE_ENV_VALUES
 
 
+HARNESS_EXECUTABLES = {"codex": "codex", "claude": "claude-code", "grok": "grok-build", "opencode": "opencode"}
+
+
 def _command_harness(cmd: list[str]) -> str:
-    executables = {Path(str(part)).name for part in cmd}
-    if "codex" in executables:
-        return "codex"
-    if "claude" in executables:
-        return "claude-code"
-    if "grok" in executables:
-        return "grok-build"
+    # The first match is the executable. A later argument, such as the model
+    # "openai/codex", can end in the name of another harness.
+    for part in cmd:
+        harness = HARNESS_EXECUTABLES.get(Path(str(part)).name)
+        if harness:
+            return harness
     return Path(str(cmd[0])).name if cmd else "model"
 
 
@@ -730,7 +755,47 @@ def _uses_openrouter(cmd: list[str], env: dict[str, str]) -> bool:
     return "openrouter.ai" in command or 'model_provider="openrouter"' in command
 
 
-def _run_process(cmd, prompt, cwd, timeout, env=None):
+def _run_monitored(cmd, prompt, *, cwd, env, timeout, stdout, stderr, stop_when):
+    """Like ``subprocess.run``, but end the process when a stdout line asks for it."""
+
+    with tempfile.TemporaryFile(mode="w+b") as stdin_file:
+        stdin_file.write((prompt or "").encode("utf-8"))
+        stdin_file.seek(0)
+        proc = subprocess.Popen(cmd, stdin=stdin_file, cwd=cwd, env=env, stdout=stdout, stderr=stderr)
+        deadline = time.monotonic() + timeout
+        offset = 0
+        pending = b""
+        try:
+            while True:
+                try:
+                    return subprocess.CompletedProcess(cmd, proc.wait(timeout=PROCESS_POLL_SECONDS))
+                except subprocess.TimeoutExpired:
+                    pass
+                # pread leaves the shared file position alone, which the child uses.
+                while chunk := os.pread(stdout.fileno(), 1024 * 1024, offset):
+                    offset += len(chunk)
+                    *lines, pending = (pending + chunk).split(b"\n")
+                    if any(stop_when(line.decode("utf-8", errors="replace")) for line in lines):
+                        proc.kill()
+                        return subprocess.CompletedProcess(cmd, proc.wait() or -9)
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+def _run_process(
+    cmd,
+    prompt,
+    cwd,
+    timeout,
+    env=None,
+    *,
+    stop_when: Callable[[str], bool] | None = None,
+    classify: Callable[[subprocess.CompletedProcess], HarnessError] | None = None,
+):
     harness = _command_harness(cmd)
     process_env = env if env is not None else _base_env()
     process_cmd = _unprivileged_process_command(cmd, process_env)
@@ -747,17 +812,29 @@ def _run_process(cmd, prompt, cwd, timeout, env=None):
             tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as stderr_file,
         ):
             try:
-                completed = subprocess.run(
-                    process_cmd,
-                    input=prompt,
-                    cwd=cwd,
-                    env=process_env,
-                    text=True,
-                    stdout=stdout_file,
-                    stderr=stderr_file,
-                    timeout=timeout,
-                    check=False,
-                )
+                if stop_when is not None:
+                    completed = _run_monitored(
+                        process_cmd,
+                        prompt,
+                        cwd=cwd,
+                        env=process_env,
+                        timeout=timeout,
+                        stdout=stdout_file,
+                        stderr=stderr_file,
+                        stop_when=stop_when,
+                    )
+                else:
+                    completed = subprocess.run(
+                        process_cmd,
+                        input=prompt,
+                        cwd=cwd,
+                        env=process_env,
+                        text=True,
+                        stdout=stdout_file,
+                        stderr=stderr_file,
+                        timeout=timeout,
+                        check=False,
+                    )
             except subprocess.TimeoutExpired as exc:
                 stdout_file.seek(0)
                 stderr_file.seek(0)
@@ -797,6 +874,8 @@ def _run_process(cmd, prompt, cwd, timeout, env=None):
             harness=harness,
             retry_after_seconds=60.0,
         )
+    if proc.returncode != 0 and classify is not None:
+        raise classify(proc)
     if proc.returncode != 0:
         raise _classified_harness_error(
             _short_output(proc),
@@ -971,12 +1050,20 @@ def _scan_docker_command(
         "NPM_CONFIG_CACHE": f"{CLAUDE_RUNNER_HOME}/.npm",
         "GIT_OPTIONAL_LOCKS": "0",
     }
-    if _command_harness(cmd) == "grok-build":
+    harness = _command_harness(cmd)
+    if harness == "grok-build":
         container_env.update(GROK_BUILD_RUNTIME_ENV)
+    if harness == "opencode":
+        container_env.update(OPENCODE_RUNTIME_ENV)
     if Path(str(cmd[0])).name == "claude":
         # Claude Code refuses bypassPermissions as root unless the caller marks
         # the already-isolated container as a sandbox.
         container_env["IS_SANDBOX"] = "1"
+        if mcp_server_names(env):
+            # Claude Code otherwise sends the first request before a server that
+            # npx still has to download is ready, and works without its tools.
+            container_env["MCP_CONNECTION_NONBLOCKING"] = "0"
+            container_env["MCP_TIMEOUT"] = str(MCP_STARTUP_TIMEOUT_SECONDS * 1000)
     inherited_env = [
         "CODEX_API_KEY",
         "OPENAI_API_KEY",
@@ -2034,6 +2121,12 @@ class ClaudeHarness:
             )
         if allow_tools:
             cmd.extend(["--dangerously-skip-permissions", "--tools", "default"])
+            # Load only servers the operator selected, never the repository's
+            # own .mcp.json.
+            cmd.append("--strict-mcp-config")
+            config_home = actual_env.get("CLAUDE_CONFIG_DIR")
+            if config_home and mcp_server_names(actual_env):
+                cmd.extend(["--mcp-config", str(Path(config_home) / CLAUDE_MCP_CONFIG_FILENAME)])
         else:
             # No tools, MCP configuration, or user/project settings are loaded for
             # untrusted generation requests. The response is schema-only text.
@@ -2336,9 +2429,9 @@ class GrokBuildHarness:
                 "--no-plan",
                 "--disable-web-search",
                 "--no-subagents",
-                "--deny",
-                "MCPTool",
             ]
+            if not (allow_tools and mcp_server_names(actual_env)):
+                cmd.extend(["--deny", "MCPTool"])
             effort = (thinking_effort or "").strip().lower()
             if effort in GROK_BUILD_THINKING_EFFORTS:
                 cmd.extend(["--reasoning-effort", effort])
@@ -2397,6 +2490,192 @@ class GrokBuildHarness:
                 prompt_path.unlink(missing_ok=True)
 
 
+def _opencode_error(stdout: str, stderr: str, output: HarnessOutput, *, exit_code: int | None = None) -> HarnessError:
+    """Classify provider events only: transcripts quote untrusted repository text."""
+
+    failure = opencode_failure(stdout)
+    diagnostic = json.dumps(failure) if failure else stderr
+    code = _classify_harness_output(diagnostic)
+    if failure and code in {"harness_failed", "provider_rejected"}:
+        code = OPENCODE_ERROR_CODES.get(str(failure.get("type")), code)
+    if code == "harness_failed":
+        code = "model_process_error" if exit_code else "invalid_output"
+    retry_after = None
+    if code in RETRYABLE_RATE_LIMIT_FAILURES:
+        retry_after_ms = (failure or {}).get("retryAfterMs")
+        retry_after = (
+            max(0.0, float(retry_after_ms) / 1000.0)
+            if isinstance(retry_after_ms, (int, float)) and not isinstance(retry_after_ms, bool)
+            else _retry_after_seconds(diagnostic)
+        )
+    return HarnessError(
+        f"opencode failed ({code}).",
+        output=output,
+        code=code,
+        public_message=_safe_harness_public_message(diagnostic, code),
+        exit_code=exit_code,
+        harness="opencode",
+        retry_after_seconds=retry_after,
+    )
+
+
+class OpenCodeHarness:
+    name = "opencode"
+
+    def __init__(
+        self,
+        timeout_seconds: int,
+        model_provider: str | None = None,
+        runner_memory_mb: int = 0,
+        runner_memory_reservation_mb: int = 0,
+    ):
+        self.timeout_seconds = timeout_seconds
+        self.model_provider = normalize_model_provider(model_provider) or DEFAULT_MODEL_PROVIDER
+        self.runner_memory_mb = max(0, int(runner_memory_mb))
+        self.runner_memory_reservation_mb = max(0, int(runner_memory_reservation_mb))
+
+    def run(
+        self,
+        *,
+        prompt: str,
+        schema: dict[str, Any],
+        repo_dir: str,
+        model: str,
+        thinking_effort: str | None = None,
+        env: dict[str, str] | None = None,
+        allow_tools: bool = True,
+        runner_image: str | None = None,
+    ) -> HarnessResult:
+        if self.model_provider not in OPENCODE_PROVIDERS:
+            raise HarnessError(
+                "OpenCode does not support the selected model provider.",
+                code="configuration_error",
+                harness="opencode",
+            )
+        actual_env = dict(env if env is not None else _base_env())
+        # Scanner-enforced: neither the repository nor ambient variables may relax these.
+        actual_env.update(OPENCODE_RUNTIME_ENV)
+        if self.model_provider == "openrouter":
+            model = OPENROUTER_MODEL_ALIASES.get(model, model)
+        elif self.model_provider == "claude":
+            model = CLAUDE_MODEL_ALIASES.get(model, model)
+        effort = (thinking_effort or "").strip().lower()
+        cmd = [
+            "opencode",
+            "run",
+            "--standalone",
+            "--format",
+            "json",
+            "--auto",
+            "--archived",
+            # A fixed title avoids a separate title-generation request.
+            "--title",
+            "open-kritt",
+            "--model",
+            opencode_model_argument(self.model_provider, model, effort),
+        ]
+        if allow_tools:
+            return self._run_scan(cmd, prompt, schema, repo_dir, model, effort, actual_env, runner_image)
+        return self._run_tool_free(cmd, prompt, schema, repo_dir, model, effort, actual_env)
+
+    def _run_scan(self, cmd, prompt, schema, repo_dir, model, effort, env, runner_image) -> HarnessResult:
+        # Built first because it rejects a home outside the engine data directory,
+        # so the configuration below can only be written into a job home.
+        run_cmd = _scan_docker_command(
+            cmd,
+            repo_dir,
+            env,
+            runner_image=runner_image,
+            memory_limit_mb=self.runner_memory_mb,
+            memory_reservation_mb=self.runner_memory_reservation_mb,
+        )
+        home = Path(env["HOME"])
+        mcp_servers = {}
+        if mcp_server_names(env):
+            mcp_path = home / ".config" / "opencode" / OPENCODE_MCP_CONFIG_FILENAME
+            try:
+                mcp_servers = json.loads(mcp_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise HarnessError(
+                    "The prepared MCP server configuration is missing or invalid.",
+                    code="configuration_error",
+                    harness="opencode",
+                ) from exc
+        write_opencode_config(
+            home,
+            build_opencode_config(
+                model_provider=self.model_provider,
+                model=model,
+                thinking_effort=effort,
+                env=env,
+                allow_tools=True,
+                skills=installed_opencode_skills(home),
+                mcp_servers=mcp_servers,
+            ),
+        )
+        return self._execute(run_cmd, prompt, schema, repo_dir, model, effort, env)
+
+    def _run_tool_free(self, cmd, prompt, schema, repo_dir, model, effort, env) -> HarnessResult:
+        with tempfile.TemporaryDirectory(prefix="open-kritt-opencode-") as home:
+            data_home = Path(home) / ".local" / "share"
+            login = Path(env.pop(OPENCODE_LOGIN_DATA_HOME_ENV, "") or os.devnull) / "opencode" / "auth.json"
+            if login.is_file():
+                (data_home / "opencode").mkdir(parents=True)
+                shutil.copyfile(login, data_home / "opencode" / "auth.json")
+                (data_home / "opencode" / "auth.json").chmod(0o600)
+            env.update(
+                {
+                    "HOME": home,
+                    "XDG_CONFIG_HOME": str(Path(home) / ".config"),
+                    "XDG_CACHE_HOME": str(Path(home) / ".cache"),
+                    "XDG_DATA_HOME": str(data_home),
+                    "XDG_STATE_HOME": str(Path(home) / ".local" / "state"),
+                }
+            )
+            write_opencode_config(
+                home,
+                build_opencode_config(
+                    model_provider=self.model_provider,
+                    model=model,
+                    thinking_effort=effort,
+                    env=env,
+                    allow_tools=False,
+                ),
+            )
+            return self._execute(cmd, prompt, schema, repo_dir, model, effort, env)
+
+    def _execute(self, cmd, prompt, schema, repo_dir, model, effort, env) -> HarnessResult:
+        proc = _run_process(
+            cmd,
+            prompt,
+            repo_dir,
+            self.timeout_seconds,
+            env=env,
+            stop_when=opencode_wait_monitor(),
+            classify=lambda failed: _opencode_error(
+                failed.stdout, failed.stderr, _process_output(failed), exit_code=failed.returncode
+            ),
+        )
+        output = _process_output(proc)
+        payload = None
+        for candidate in opencode_answer_candidates(proc.stdout):
+            try:
+                payload = _parse_json_text(candidate, schema)
+                break
+            except (HarnessError, json.JSONDecodeError):
+                continue
+        if payload is None:
+            raise _opencode_error(proc.stdout, proc.stderr, output)
+        usage = {
+            **(opencode_usage(proc.stdout) or {}),
+            "model_provider": self.model_provider,
+            "opencode_model": model,
+        }
+        if effort:
+            usage["thinking_effort"] = effort
+        return HarnessResult(payload=payload, usage=usage, output=output)
+
+
 def normalize_harness_name(name: str) -> str:
     if name == "codex-cli":
         return "codex"
@@ -2404,6 +2683,8 @@ def normalize_harness_name(name: str) -> str:
         return "cursor"
     if name == "grok":
         return "grok-build"
+    if name == "opencode-cli":
+        return "opencode"
     return name
 
 
@@ -2448,6 +2729,13 @@ def harness_for(
         )
     if normalized == "grok-build":
         return GrokBuildHarness(
+            timeout_seconds,
+            provider,
+            runner_memory_mb=runner_memory_mb,
+            runner_memory_reservation_mb=runner_memory_reservation_mb,
+        )
+    if normalized == "opencode":
+        return OpenCodeHarness(
             timeout_seconds,
             provider,
             runner_memory_mb=runner_memory_mb,

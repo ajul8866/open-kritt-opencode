@@ -83,12 +83,13 @@ custom value, like OpenRouter.
 
 ## Harness and model compatibility
 
-xAI supports only the **Grok Build** harness. The engine and backend images pin the Grok
-Build CLI to **1.0.5** (`/usr/local/bin/grok`) and verify the official binary checksum
-during each image build.
+xAI uses the **Grok Build** harness by default. With an `XAI_API_KEY`, it can also run
+through **OpenCode**; a Grok device login works only with Grok Build. The engine and backend
+images pin the Grok Build CLI to **1.0.5** (`/usr/local/bin/grok`) and verify the official
+binary checksum during each image build.
 
 Whether selected from the catalog or entered manually, the model must support the agent
-behavior needed by Grok Build, including a large code context, tool use for scans, and
+behavior needed by the harness, including a large code context, tool use for scans, and
 reliable structured output.
 
 **Thinking effort** is supported at `low`, `medium` (the open·kritt default), and `high`.

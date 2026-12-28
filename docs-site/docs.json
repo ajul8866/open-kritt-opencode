@@ -88,6 +88,7 @@
           "scans/configuration",
           "scans/reserved-extra",
           "scans/model-and-harness",
+          "scans/mcp-servers",
           "scans/skills",
           "scans/post-scripts",
           "scans/rankers"
